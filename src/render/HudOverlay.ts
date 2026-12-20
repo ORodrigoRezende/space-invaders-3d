@@ -18,6 +18,15 @@ export class HudOverlay {
   private readonly root: HTMLDivElement;
   private readonly callbacks: HudCallbacks;
 
+  private readonly loadingScreen: HTMLDivElement;
+  private readonly loadingProgressBar: HTMLDivElement;
+  private readonly loadingProgressFill: HTMLDivElement;
+  private readonly loadingPercentEl: HTMLSpanElement;
+  private readonly loadingStatusEl: HTMLParagraphElement;
+  private readonly loadingErrorEl: HTMLParagraphElement;
+  private readonly loadingRetryBtn: HTMLButtonElement;
+  private pendingRetryHandler: (() => void) | null = null;
+
   private readonly damageFlashEl: HTMLDivElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly gameplayHud: HTMLDivElement;
@@ -53,6 +62,55 @@ export class HudOverlay {
 
     this.root = document.createElement('div');
     this.root.className = 'ui-root';
+
+    // Loading screen (blocks start until .glb assets finish loading)
+    this.loadingScreen = document.createElement('div');
+    this.loadingScreen.className = 'loading-screen';
+
+    const loadingCard = document.createElement('div');
+    loadingCard.className = 'panel-card loading-card';
+
+    const loadingTitle = document.createElement('h1');
+    loadingTitle.className = 'panel-title';
+    loadingTitle.textContent = 'SPACE INVADERS 3D';
+
+    this.loadingStatusEl = document.createElement('p');
+    this.loadingStatusEl.className = 'panel-subtitle loading-status';
+    this.loadingStatusEl.textContent = 'Carregando modelos táticos 3D...';
+
+    this.loadingProgressBar = document.createElement('div');
+    this.loadingProgressBar.className = 'loading-bar-track';
+    this.loadingProgressBar.setAttribute('role', 'progressbar');
+    this.loadingProgressBar.setAttribute('aria-valuemin', '0');
+    this.loadingProgressBar.setAttribute('aria-valuemax', '100');
+    this.loadingProgressBar.setAttribute('aria-valuenow', '0');
+    this.loadingProgressBar.setAttribute('aria-label', 'Progresso de carregamento dos modelos 3D');
+
+    this.loadingProgressFill = document.createElement('div');
+    this.loadingProgressFill.className = 'loading-bar-fill';
+    this.loadingProgressBar.append(this.loadingProgressFill);
+
+    this.loadingPercentEl = document.createElement('span');
+    this.loadingPercentEl.className = 'loading-percent';
+    this.loadingPercentEl.textContent = '0%';
+
+    this.loadingErrorEl = document.createElement('p');
+    this.loadingErrorEl.className = 'loading-error hidden';
+
+    this.loadingRetryBtn = document.createElement('button');
+    this.loadingRetryBtn.type = 'button';
+    this.loadingRetryBtn.className = 'btn btn-primary loading-retry-btn hidden';
+    this.loadingRetryBtn.textContent = 'TENTAR NOVAMENTE';
+
+    loadingCard.append(
+      loadingTitle,
+      this.loadingStatusEl,
+      this.loadingProgressBar,
+      this.loadingPercentEl,
+      this.loadingErrorEl,
+      this.loadingRetryBtn,
+    );
+    this.loadingScreen.append(loadingCard);
 
     this.damageFlashEl = document.createElement('div');
     this.damageFlashEl.className = 'damage-flash';
@@ -117,6 +175,7 @@ export class HudOverlay {
     this.startButton.type = 'button';
     this.startButton.className = 'btn btn-primary';
     this.startButton.textContent = 'INICIAR MISSÃO';
+    this.startButton.disabled = true;
 
     formRow.append(label, this.nameInput, this.startButton);
 
@@ -179,6 +238,7 @@ export class HudOverlay {
       this.waveBannerEl,
       this.homeScreen,
       this.gameOverScreen,
+      this.loadingScreen,
       this.muteButton,
     );
     this.parent.append(this.root);
@@ -188,6 +248,7 @@ export class HudOverlay {
     this.restartButton.addEventListener('click', this.handleRestartClick);
     this.homeButton.addEventListener('click', this.handleHomeClick);
     this.muteButton.addEventListener('click', this.handleMuteClick);
+    this.loadingRetryBtn.addEventListener('click', this.handleRetryClick);
     window.addEventListener('keydown', this.handleGlobalKeyDown);
   }
 
@@ -228,6 +289,57 @@ export class HudOverlay {
   private readonly handleHomeClick = (): void => {
     this.callbacks.onReturnHome();
   };
+
+  private readonly handleRetryClick = (): void => {
+    const handler = this.pendingRetryHandler;
+    if (handler) {
+      this.pendingRetryHandler = null;
+      handler();
+    }
+  };
+
+  public setLoadingProgress(progress01: number, statusText?: string): void {
+    if (this.disposed) {
+      return;
+    }
+    const clamped = Number.isFinite(progress01) ? Math.max(0, Math.min(1, progress01)) : 0;
+    const pct = Math.round(clamped * 100);
+
+    this.loadingScreen.classList.remove('hidden');
+    this.loadingErrorEl.classList.add('hidden');
+    this.loadingRetryBtn.classList.add('hidden');
+    this.pendingRetryHandler = null;
+    this.startButton.disabled = true;
+
+    this.loadingProgressBar.setAttribute('aria-valuenow', String(pct));
+    this.loadingProgressFill.style.width = `${pct}%`;
+    this.loadingPercentEl.textContent = `${pct}%`;
+    if (statusText) {
+      this.loadingStatusEl.textContent = statusText;
+    }
+  }
+
+  public setLoadingComplete(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.setLoadingProgress(1, 'Sistemas orbitais prontos');
+    this.loadingScreen.classList.add('hidden');
+    this.startButton.disabled = false;
+  }
+
+  public setLoadingError(message: string, onRetry: () => void): void {
+    if (this.disposed) {
+      return;
+    }
+    this.loadingScreen.classList.remove('hidden');
+    this.loadingStatusEl.textContent = 'Falha ao carregar ativos 3D';
+    this.loadingErrorEl.textContent = message;
+    this.loadingErrorEl.classList.remove('hidden');
+    this.loadingRetryBtn.classList.remove('hidden');
+    this.pendingRetryHandler = onRetry;
+    this.startButton.disabled = true;
+  }
 
   public renderScores(scores: readonly ScoreEntry[]): void {
     this.scoreboardList.replaceChildren();
@@ -321,6 +433,8 @@ export class HudOverlay {
     this.restartButton.removeEventListener('click', this.handleRestartClick);
     this.homeButton.removeEventListener('click', this.handleHomeClick);
     this.muteButton.removeEventListener('click', this.handleMuteClick);
+    this.loadingRetryBtn.removeEventListener('click', this.handleRetryClick);
+    this.pendingRetryHandler = null;
     window.removeEventListener('keydown', this.handleGlobalKeyDown);
 
     if (this.root.parentElement === this.parent) {

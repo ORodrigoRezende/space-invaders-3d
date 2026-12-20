@@ -1,22 +1,28 @@
 import * as THREE from 'three';
+import {
+  INVADER_ROW_PALETTE,
+  computeBarrierFissureIntensity,
+  getInvaderRowPalette,
+} from '../core/assetCatalog';
 import { ARENA_CONFIG } from '../core/config';
 import { LIGHTING_CONFIG } from '../core/lightingConfig';
 import type { SceneState } from '../core/sceneState';
+import type { LoadedModels } from './ModelLoader';
 import { OrbitalEnvironment } from './OrbitalEnvironment';
+import type { ProceduralTextures } from './ProceduralTextures';
 
 const PLAYER_PROJECTILE_POOL_SIZE = 8;
 const ENEMY_PROJECTILE_POOL_SIZE = 16;
 const EXPLOSION_PARTICLE_COUNT = 72;
-const INVADER_ROW_COLORS: readonly number[] = [0xa855f7, 0x3b82f6, 0x22d3ee, 0xf472b6];
-const INVADER_ROW_EMISSIVE: readonly number[] = [0x6b21a8, 0x1d4ed8, 0x0e7490, 0xbe185d];
-const BARRIER_DAMAGE_COLORS: readonly number[] = [
-  0x991b1b,
-  0xdc2626,
-  0xea580c,
-  0xa1a1aa,
-  0x94a3b8,
-  0x94a3b8,
-];
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+] as const;
 
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -24,15 +30,17 @@ export class ArenaScene {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly orbitalEnvironment: OrbitalEnvironment;
+  private readonly proceduralTextures: ProceduralTextures;
+  private readonly sharedPrototypeGeometries: ReadonlySet<THREE.BufferGeometry>;
   private readonly starPositions: Float32Array;
   private readonly starColors: Float32Array;
   private readonly starPositionAttr: THREE.BufferAttribute;
   private readonly starColorAttr: THREE.BufferAttribute;
   private readonly scrollingGridGroup: THREE.Group;
   private readonly cockpitGroup: THREE.Group;
-  private readonly cockpitTrimMaterial: THREE.MeshBasicMaterial;
+  private readonly cockpitTrimMaterial: THREE.MeshStandardMaterial;
   private readonly invaderMeshes: THREE.Group[];
-  private readonly barrierMeshes: THREE.Mesh[];
+  private readonly barrierMeshes: THREE.Group[];
   private readonly barrierMaterials: THREE.MeshStandardMaterial[];
   private readonly playerProjectileMeshes: THREE.Mesh[];
   private readonly enemyProjectileMeshes: THREE.Mesh[];
@@ -47,8 +55,15 @@ export class ArenaScene {
   private readonly tempColor = new THREE.Color();
   private disposed = false;
 
-  constructor(container: HTMLElement, initialState: SceneState) {
+  constructor(
+    container: HTMLElement,
+    initialState: SceneState,
+    models: LoadedModels,
+    textures: ProceduralTextures,
+  ) {
     this.container = container;
+    this.proceduralTextures = textures;
+    this.sharedPrototypeGeometries = models.prototypeGeometries;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(LIGHTING_CONFIG.fogColor);
@@ -88,11 +103,11 @@ export class ArenaScene {
     this.scrollingGridGroup = this.createArenaCorridor();
     this.scene.add(this.scrollingGridGroup);
 
-    const invaderResources = this.createInvaderMeshes(initialState);
+    const invaderResources = this.createInvaderMeshes(initialState, models.invadersByRow);
     this.invaderMeshes = invaderResources.meshes;
     this.scene.add(invaderResources.group);
 
-    const barrierResources = this.createBarrierMeshes(initialState);
+    const barrierResources = this.createBarrierMeshes(initialState, models.barrierPrototype);
     this.barrierMeshes = barrierResources.meshes;
     this.barrierMaterials = barrierResources.materials;
     this.scene.add(barrierResources.group);
@@ -105,7 +120,7 @@ export class ArenaScene {
     this.particleMesh = this.createParticlePool();
     this.scene.add(this.particleMesh);
 
-    const cockpitResources = this.createCockpitFrame();
+    const cockpitResources = this.createCockpitFrame(models.cockpitPrototype);
     this.cockpitGroup = cockpitResources.group;
     this.cockpitTrimMaterial = cockpitResources.trimMaterial;
     this.camera.add(this.cockpitGroup);
@@ -267,60 +282,71 @@ export class ArenaScene {
     return scrollingGroup;
   }
 
-  private createCockpitFrame(): {
+  private createCockpitFrame(cockpitPrototype: THREE.Group): {
     group: THREE.Group;
-    trimMaterial: THREE.MeshBasicMaterial;
+    trimMaterial: THREE.MeshStandardMaterial;
   } {
     const group = new THREE.Group();
     group.name = 'fps-cockpit-frame';
 
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+    const dashMat = new THREE.MeshStandardMaterial({
+      color: 0x161f30,
+      emissive: 0x050a14,
+      emissiveIntensity: 0.2,
+      roughness: 0.68,
+      metalness: 0.28,
+      normalMap: this.proceduralTextures.cockpitNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: this.proceduralTextures.cockpitRoughness,
+      envMapIntensity: 0.95,
+    });
+
+    const strutMat = new THREE.MeshStandardMaterial({
+      color: 0x243146,
       emissive: 0x070d1a,
       emissiveIntensity: 0.22,
       roughness: 0.36,
-      metalness: 0.88,
+      metalness: 0.85,
+      normalMap: this.proceduralTextures.cockpitNormal,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: this.proceduralTextures.hullRoughness,
+      metalnessMap: this.proceduralTextures.hullMetalness,
       envMapIntensity: 1.35,
     });
-    const trimMat = new THREE.MeshBasicMaterial({
+
+    const trimMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+      metalness: 0.35,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.86,
     });
 
-    // Minimal lower console dash sitting below the central aiming sightline.
-    const dashGeo = new THREE.BoxGeometry(1.75, 0.14, 0.35);
-    const dash = new THREE.Mesh(dashGeo, hullMat);
-    dash.position.set(0, -0.52, -0.92);
-    dash.rotation.x = 0.2;
-    dash.receiveShadow = true;
-    group.add(dash);
-
-    const dashTrimGeo = new THREE.BoxGeometry(1.36, 0.014, 0.02);
-    const dashTrim = new THREE.Mesh(dashTrimGeo, trimMat);
-    dashTrim.position.set(0, -0.445, -0.82);
-    group.add(dashTrim);
-
-    // Subtle shared angled lateral canopy struts.
-    const strutGeo = new THREE.BoxGeometry(0.032, 1.3, 0.05);
-    const leftStrut = new THREE.Mesh(strutGeo, hullMat);
-    leftStrut.position.set(-0.98, 0.02, -0.95);
-    leftStrut.rotation.z = -0.22;
-
-    const rightStrut = new THREE.Mesh(strutGeo, hullMat);
-    rightStrut.position.set(0.98, 0.02, -0.95);
-    rightStrut.rotation.z = 0.22;
-
-    const trimStrutGeo = new THREE.BoxGeometry(0.008, 1.24, 0.012);
-    const leftTrim = new THREE.Mesh(trimStrutGeo, trimMat);
-    leftTrim.position.set(-0.955, 0.02, -0.92);
-    leftTrim.rotation.z = -0.22;
-
-    const rightTrim = new THREE.Mesh(trimStrutGeo, trimMat);
-    rightTrim.position.set(0.955, 0.02, -0.92);
-    rightTrim.rotation.z = 0.22;
-
-    group.add(leftStrut, rightStrut, leftTrim, rightTrim);
+    const modelClone = cockpitPrototype.clone(true);
+    modelClone.name = 'cockpit-glb-model';
+    modelClone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) {
+        return;
+      }
+      const partName = mesh.name || (mesh.material as THREE.Material)?.name || '';
+      if (partName.includes('trim')) {
+        mesh.material = trimMat;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      } else if (partName.includes('strut')) {
+        mesh.material = strutMat;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+      } else {
+        mesh.material = dashMat;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+      }
+    });
+    group.add(modelClone);
 
     // Minimalist cyan crosshair aligned with camera forward axis (-Z).
     const crosshairGroup = new THREE.Group();
@@ -363,64 +389,100 @@ export class ArenaScene {
     return { group, trimMaterial: trimMat };
   }
 
-  private createInvaderMeshes(initialState: SceneState): {
+  private createInvaderMeshes(
+    initialState: SceneState,
+    invadersByRow: readonly THREE.Group[],
+  ): {
     group: THREE.Group;
     meshes: THREE.Group[];
   } {
     const group = new THREE.Group();
     group.name = 'invader-formation';
 
-    const bodyGeo = new THREE.BoxGeometry(1.15, 0.72, 0.72);
-    const wingGeo = new THREE.BoxGeometry(0.36, 0.44, 0.56);
-    const crestGeo = new THREE.BoxGeometry(0.66, 0.24, 0.52);
-    const eyeGeo = new THREE.BoxGeometry(0.22, 0.14, 0.08);
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
-
-    const rowMaterials: THREE.MeshStandardMaterial[] = [];
-    for (let r = 0; r < ARENA_CONFIG.invaderRows; r++) {
-      rowMaterials.push(
-        new THREE.MeshStandardMaterial({
-          color: INVADER_ROW_COLORS[r] ?? 0xf472b6,
-          emissive: INVADER_ROW_EMISSIVE[r] ?? 0xbe185d,
-          emissiveIntensity: 0.32,
-          roughness: 0.30,
-          metalness: 0.82,
-          envMapIntensity: 1.35,
-        }),
-      );
+    interface RowMaterialSet {
+      primary: THREE.MeshStandardMaterial;
+      accent: THREE.MeshStandardMaterial;
+      visor: THREE.MeshStandardMaterial;
+      thruster: THREE.MeshStandardMaterial;
     }
+
+    const accentMaterial = new THREE.MeshStandardMaterial({
+      color: 0x2b3648,
+      emissive: 0x090f1c,
+      emissiveIntensity: 0.16,
+      roughness: 0.38,
+      metalness: 0.88,
+      normalMap: this.proceduralTextures.hullNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: this.proceduralTextures.hullRoughness,
+      metalnessMap: this.proceduralTextures.hullMetalness,
+      envMapIntensity: 1.25,
+    });
+
+    const rowMaterialSets: RowMaterialSet[] = INVADER_ROW_PALETTE.map((palette) => ({
+      primary: new THREE.MeshStandardMaterial({
+        color: palette.colorHex,
+        emissive: palette.emissiveHex,
+        emissiveIntensity: palette.emissiveIntensity,
+        roughness: 0.32,
+        metalness: 0.85,
+        normalMap: this.proceduralTextures.hullNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: this.proceduralTextures.hullRoughness,
+        metalnessMap: this.proceduralTextures.hullMetalness,
+        envMapIntensity: 1.35,
+      }),
+      accent: accentMaterial,
+      visor: new THREE.MeshStandardMaterial({
+        color: palette.visorHex,
+        emissive: palette.visorHex,
+        emissiveIntensity: 1.25,
+        roughness: 0.18,
+        metalness: 0.25,
+      }),
+      thruster: new THREE.MeshStandardMaterial({
+        color: palette.thrusterHex,
+        emissive: palette.thrusterHex,
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+        metalness: 0.25,
+      }),
+    }));
 
     const meshes: THREE.Group[] = [];
     for (let i = 0; i < initialState.formation.invaders.length; i++) {
       const inv = initialState.formation.invaders[i];
-      const mat = rowMaterials[inv.row] ?? rowMaterials[rowMaterials.length - 1];
+      const palette = getInvaderRowPalette(inv.row);
+      const prototype = invadersByRow[palette.row] ?? invadersByRow[invadersByRow.length - 1];
+      const matSet = rowMaterialSets[palette.row] ?? rowMaterialSets[rowMaterialSets.length - 1];
 
-      const ship = new THREE.Group();
+      const ship = prototype.clone(true);
       ship.name = `invader-${inv.id}`;
+      ship.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) {
+          return;
+        }
+        const partName = mesh.name || (mesh.material as THREE.Material)?.name || '';
+        if (partName.includes('visor')) {
+          mesh.material = matSet.visor;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+        } else if (partName.includes('thruster')) {
+          mesh.material = matSet.thruster;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+        } else if (partName.includes('accent')) {
+          mesh.material = matSet.accent;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        } else {
+          mesh.material = matSet.primary;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
 
-      const body = new THREE.Mesh(bodyGeo, mat);
-      body.castShadow = true;
-      body.receiveShadow = true;
-      const crest = new THREE.Mesh(crestGeo, mat);
-      crest.position.set(0, 0.46, 0);
-      crest.castShadow = true;
-      crest.receiveShadow = true;
-
-      const leftWing = new THREE.Mesh(wingGeo, mat);
-      leftWing.position.set(-0.72, -0.06, 0.06);
-      leftWing.castShadow = true;
-      leftWing.receiveShadow = true;
-      const rightWing = new THREE.Mesh(wingGeo, mat);
-      rightWing.position.set(0.72, -0.06, 0.06);
-      rightWing.castShadow = true;
-      rightWing.receiveShadow = true;
-
-      const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
-      leftEye.position.set(-0.26, 0.06, 0.37);
-      const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
-      rightEye.position.set(0.26, 0.06, 0.37);
-
-      ship.add(body, crest, leftWing, rightWing, leftEye, rightEye);
       ship.position.set(inv.x, inv.y, inv.z);
       meshes.push(ship);
       group.add(ship);
@@ -429,40 +491,55 @@ export class ArenaScene {
     return { group, meshes };
   }
 
-  private createBarrierMeshes(initialState: SceneState): {
+  private createBarrierMeshes(
+    initialState: SceneState,
+    barrierPrototype: THREE.Group,
+  ): {
     group: THREE.Group;
-    meshes: THREE.Mesh[];
+    meshes: THREE.Group[];
     materials: THREE.MeshStandardMaterial[];
   } {
     const group = new THREE.Group();
     group.name = 'barrier-shields';
 
-    const geo = new THREE.DodecahedronGeometry(1.0, 0);
-    const meshes: THREE.Mesh[] = [];
+    const meshes: THREE.Group[] = [];
     const materials: THREE.MeshStandardMaterial[] = [];
 
     for (let i = 0; i < initialState.barriers.length; i++) {
       const b = initialState.barriers[i];
+      const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
       const mat = new THREE.MeshStandardMaterial({
-        color: BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8,
-        emissive: 0x0f172a,
-        emissiveIntensity: 0.18,
-        roughness: 0.78,
-        metalness: 0.25,
-        envMapIntensity: 0.9,
-        flatShading: true,
+        color: appearance.albedoHex,
+        map: this.proceduralTextures.rockAlbedo,
+        normalMap: this.proceduralTextures.rockNormal,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: this.proceduralTextures.rockRoughness,
+        roughness: 0.92,
+        metalness: 0.12,
+        envMapIntensity: 0.85,
+        emissiveMap: this.proceduralTextures.fissureEmissive,
+        emissive: appearance.fissureHex,
+        emissiveIntensity: appearance.emissiveIntensity,
       });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.name = `barrier-${b.id}`;
-      mesh.position.set(b.x, b.y, b.z);
-      mesh.scale.set(b.halfWidth, b.halfHeight, b.halfDepth);
-      mesh.rotation.set(0.2 * i, 0.55 * i, 0.1 * i);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
 
-      meshes.push(mesh);
+      const asteroid = barrierPrototype.clone(true);
+      asteroid.name = `barrier-${b.id}`;
+      asteroid.position.set(b.x, b.y, b.z);
+      asteroid.scale.set(b.halfWidth, b.halfHeight, b.halfDepth);
+      // 180-degree alternating yaw preserves exact AABB extents while adding visual variety.
+      asteroid.rotation.set(0, i % 2 === 1 ? Math.PI : 0, 0);
+      asteroid.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.material = mat;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
+
+      meshes.push(asteroid);
       materials.push(mat);
-      group.add(mesh);
+      group.add(asteroid);
     }
 
     return { group, meshes, materials };
@@ -674,24 +751,21 @@ export class ArenaScene {
         const ratio = b.hp / b.maxHp;
         const shrink = 0.62 + 0.38 * ratio;
         mesh.scale.set(b.halfWidth * shrink, b.halfHeight * shrink, b.halfDepth * shrink);
-        mat.color.setHex(BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8);
-        if (b.hp <= 2) {
-          mat.emissive.setHex(0x7f1d1d);
-          mat.emissiveIntensity = 0.85;
-        } else if (b.hp === 3) {
-          mat.emissive.setHex(0x7c2d12);
-          mat.emissiveIntensity = 0.65;
-        } else {
-          mat.emissive.setHex(0x1e293b);
-          mat.emissiveIntensity = 0.45;
-        }
+        const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
+        mat.color.setHex(appearance.albedoHex);
+        mat.emissive.setHex(appearance.fissureHex);
+        mat.emissiveIntensity = appearance.emissiveIntensity;
       }
     }
 
     if (state.damageFlashTimer > 0) {
       this.cockpitTrimMaterial.color.setHex(0xff3b5c);
+      this.cockpitTrimMaterial.emissive.setHex(0xf43f5e);
+      this.cockpitTrimMaterial.emissiveIntensity = 1.4;
     } else {
       this.cockpitTrimMaterial.color.setHex(0x38bdf8);
+      this.cockpitTrimMaterial.emissive.setHex(0x0ea5e9);
+      this.cockpitTrimMaterial.emissiveIntensity = 0.95;
     }
 
     const projectiles = state.projectiles;
@@ -772,6 +846,7 @@ export class ArenaScene {
 
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
 
     this.scene.traverse((object) => {
       const disposableObject = object as {
@@ -779,19 +854,31 @@ export class ArenaScene {
         material?: THREE.Material | THREE.Material[];
       };
 
-      if (disposableObject.geometry) {
+      if (disposableObject.geometry && !this.sharedPrototypeGeometries.has(disposableObject.geometry)) {
         geometries.add(disposableObject.geometry);
       }
 
-      if (Array.isArray(disposableObject.material)) {
-        for (const mat of disposableObject.material) {
-          materials.add(mat);
+      const mats = Array.isArray(disposableObject.material)
+        ? disposableObject.material
+        : disposableObject.material
+          ? [disposableObject.material]
+          : [];
+
+      for (const mat of mats) {
+        materials.add(mat);
+        const record = mat as unknown as Record<string, unknown>;
+        for (const slot of TEXTURE_SLOTS) {
+          const tex = record[slot];
+          if (tex instanceof THREE.Texture && !this.proceduralTextures.ownsTexture(tex)) {
+            textures.add(tex);
+          }
         }
-      } else if (disposableObject.material) {
-        materials.add(disposableObject.material);
       }
     });
 
+    for (const texture of textures) {
+      texture.dispose();
+    }
     for (const geometry of geometries) {
       geometry.dispose();
     }

@@ -13,8 +13,15 @@ Este arquivo registra a origem e a licença de todos os assets utilizados no pro
 | `public/assets/audio/GameOverSound.mp3` | SFX (game over) | Projeto 2D original do autor | Autor (uso acadêmico/pessoal) |
 | `public/assets/audio/musica.mp3` | Música de fundo | Projeto 2D original do autor | Autor (uso acadêmico/pessoal) |
 | `src/render/OrbitalEnvironment.ts` | Skybox orbital, planeta com atmosfera Fresnel, anel, coroa solar e IBL procedural via `PMREMGenerator` | Autoral (shaders GLSL procedurais, REAL-01) | Mesma licença do repositório |
+| `public/assets/models/invader_commander.glb` | Modelo 3D `.glb` (Invasor Fileira 0 / 40 pts — Cruzador Comandante) | Autoral procedural via `scripts/generate-models.mjs` + Three.js `GLTFExporter` (REAL-02) | Mesma licença do repositório |
+| `public/assets/models/invader_heavy.glb` | Modelo 3D `.glb` (Invasor Fileira 1 / 30 pts — Cruzador Pesado) | Autoral procedural via `scripts/generate-models.mjs` + Three.js `GLTFExporter` (REAL-02) | Mesma licença do repositório |
+| `public/assets/models/invader_striker.glb` | Modelo 3D `.glb` (Invasor Fileira 2 / 20 pts — Corveta Atacante) | Autoral procedural via `scripts/generate-models.mjs` + Three.js `GLTFExporter` (REAL-02) | Mesma licença do repositório |
+| `public/assets/models/invader_scout.glb` | Modelo 3D `.glb` (Invasor Fileira 3 / 10 pts — Interceptador Batedor) | Autoral procedural via `scripts/generate-models.mjs` + Three.js `GLTFExporter` (REAL-02) | Mesma licença do repositório |
+| `public/assets/models/barrier_asteroid.glb` | Modelo 3D `.glb` (Escudo orbital rochoso normalizado em `[-1, 1]`) | Autoral procedural via `scripts/generate-models.mjs` + Three.js `GLTFExporter` (REAL-02) | Mesma licença do repositório |
+| `public/assets/models/cockpit_frame.glb` | Modelo 3D `.glb` (Cabine militar tática: console inferior, colunas laterais, arco superior) | Autoral procedural via `scripts/generate-models.mjs` + Three.js `GLTFExporter` (REAL-02) | Mesma licença do repositório |
+| `src/render/ProceduralTextures.ts` | Mapas PBR procedurais (`normalMap` Sobel, `roughnessMap`, `metalnessMap`, `rockAlbedo`, `fissureEmissive`) | Autoral (síntese procedural via `THREE.DataTexture`, REAL-02) | Mesma licença do repositório |
 
-## Fontes Livres Aprovadas para Próximos Cards (REAL-02..REAL-07)
+## Fontes Livres Aprovadas para Próximos Cards (REAL-03..REAL-07)
 
 | Tipo de Asset | Fonte | Licença |
 | :--- | :--- | :--- |

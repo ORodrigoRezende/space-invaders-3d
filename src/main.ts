@@ -5,6 +5,8 @@ import { AudioManager } from './render/AudioManager';
 import { GameLoop } from './render/GameLoop';
 import { HudOverlay } from './render/HudOverlay';
 import { InputController } from './render/InputController';
+import { type LoadedModels, ModelLoader } from './render/ModelLoader';
+import { ProceduralTextures } from './render/ProceduralTextures';
 import { ScoreStorage } from './render/ScoreStorage';
 
 export interface SceneTelemetrySnapshot {
@@ -36,20 +38,32 @@ declare global {
 
 const INVADER_BURST_COLORS: readonly number[] = [0xa855f7, 0x3b82f6, 0x22d3ee, 0xf472b6];
 
-const container = document.getElementById('app');
-if (!container) {
+const appContainer = document.getElementById('app');
+if (!appContainer) {
   throw new Error('Root container #app not found.');
 }
+const container: HTMLElement = appContainer;
 
 const state = createSceneState(Math.random, 'home');
-const arenaScene = new ArenaScene(container, state);
-const inputController = new InputController(arenaScene.getDomElement());
 const scoreStorage = new ScoreStorage();
 const audioManager = new AudioManager();
+const modelLoader = new ModelLoader();
+
+let loadedModels: LoadedModels | null = null;
+let proceduralTextures: ProceduralTextures | null = null;
+let arenaScene: ArenaScene | null = null;
+let inputController: InputController | null = null;
+let loop: GameLoop | null = null;
+let activeAbortController: AbortController | null = null;
+
 let scoreSavedForRun = false;
 let previousPhase: GamePhase = state.phase;
+let cleanedUp = false;
 
 function dispatchEvents(): void {
+  if (!arenaScene) {
+    return;
+  }
   const events = state.events;
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
@@ -87,6 +101,9 @@ const hudOverlay = new HudOverlay(
   container,
   {
     onStartMatch(playerName) {
+      if (!arenaScene || !inputController) {
+        return;
+      }
       audioManager.unlock();
       resetMatch(state, playerName);
       scoreSavedForRun = false;
@@ -96,6 +113,9 @@ const hudOverlay = new HudOverlay(
       hudOverlay.sync(state);
     },
     onRestartMatch() {
+      if (!arenaScene || !inputController) {
+        return;
+      }
       audioManager.unlock();
       resetMatch(state, state.playerName);
       scoreSavedForRun = false;
@@ -109,7 +129,7 @@ const hudOverlay = new HudOverlay(
       state.waveBannerTimer = 0;
       state.damageFlashTimer = 0;
       previousPhase = state.phase;
-      inputController.setEnabled(false);
+      inputController?.setEnabled(false);
       hudOverlay.renderScores(scoreStorage.loadScores());
       hudOverlay.sync(state);
     },
@@ -121,33 +141,9 @@ const hudOverlay = new HudOverlay(
   audioManager.isMuted(),
 );
 
-inputController.setEnabled(false);
 hudOverlay.renderScores(scoreStorage.loadScores());
 hudOverlay.sync(state);
-
-const loop = new GameLoop({
-  onUpdate(rawDeltaSeconds) {
-    const dt = stepSceneState(state, rawDeltaSeconds, inputController.sampleInput());
-    dispatchEvents();
-
-    if (state.phase !== previousPhase) {
-      inputController.setEnabled(state.phase === 'playing');
-      if (state.phase === 'gameover' && !scoreSavedForRun) {
-        scoreSavedForRun = true;
-        hudOverlay.renderScores(
-          scoreStorage.saveScore(state.playerName, state.score, state.wave),
-        );
-      }
-      previousPhase = state.phase;
-    }
-
-    arenaScene.sync(state, dt);
-    hudOverlay.sync(state);
-  },
-  onRender() {
-    arenaScene.render();
-  },
-});
+hudOverlay.setLoadingProgress(0, 'Inicializando ativos 3D...');
 
 const telemetryDescriptor: PropertyDescriptor = {
   configurable: true,
@@ -161,7 +157,7 @@ const telemetryDescriptor: PropertyDescriptor = {
     }
 
     return {
-      fps: loop.getFps(),
+      fps: loop?.getFps() ?? 0,
       elapsedTime: state.elapsedTime,
       starCount: state.stars.length,
       gridScrollOffset: state.gridScrollOffset,
@@ -187,24 +183,115 @@ if (import.meta.env.DEV) {
   Object.defineProperty(window, '__SPACE_INVADERS_TELEMETRY__', telemetryDescriptor);
 }
 
-let cleanedUp = false;
+async function startAssetLoading(): Promise<void> {
+  if (cleanedUp) {
+    return;
+  }
+  activeAbortController?.abort();
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  hudOverlay.setLoadingProgress(0, 'Carregando modelos táticos 3D...');
+
+  try {
+    const models = await modelLoader.loadAll((progress, label) => {
+      if (!cleanedUp && !controller.signal.aborted) {
+        hudOverlay.setLoadingProgress(progress, label);
+      }
+    }, controller.signal);
+
+    if (cleanedUp || controller.signal.aborted) {
+      models.dispose();
+      return;
+    }
+
+    loadedModels = models;
+    proceduralTextures = new ProceduralTextures();
+    arenaScene = new ArenaScene(container, state, loadedModels, proceduralTextures);
+    inputController = new InputController(arenaScene.getDomElement());
+    inputController.setEnabled(false);
+
+    const activeScene = arenaScene;
+    const activeInput = inputController;
+
+    loop = new GameLoop({
+      onUpdate(rawDeltaSeconds) {
+        const dt = stepSceneState(state, rawDeltaSeconds, activeInput.sampleInput());
+        dispatchEvents();
+
+        if (state.phase !== previousPhase) {
+          activeInput.setEnabled(state.phase === 'playing');
+          if (state.phase === 'gameover' && !scoreSavedForRun) {
+            scoreSavedForRun = true;
+            hudOverlay.renderScores(
+              scoreStorage.saveScore(state.playerName, state.score, state.wave),
+            );
+          }
+          previousPhase = state.phase;
+        }
+
+        activeScene.sync(state, dt);
+        hudOverlay.sync(state);
+      },
+      onRender() {
+        activeScene.render();
+      },
+    });
+
+    hudOverlay.setLoadingComplete();
+    loop.start();
+  } catch (error) {
+    if (cleanedUp || controller.signal.aborted) {
+      return;
+    }
+    if (error instanceof Error && error.name === 'AbortError') {
+      return;
+    }
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : 'Erro desconhecido ao carregar modelos 3D.';
+    hudOverlay.setLoadingError(message, () => {
+      void startAssetLoading();
+    });
+  }
+}
+
 function cleanup(): void {
   if (cleanedUp) {
     return;
   }
   cleanedUp = true;
-  loop.stop();
-  inputController.dispose();
+  activeAbortController?.abort();
+  activeAbortController = null;
+
+  loop?.stop();
+  loop = null;
+
+  inputController?.dispose();
+  inputController = null;
+
   hudOverlay.dispose();
   audioManager.dispose();
-  arenaScene.dispose();
+
+  arenaScene?.dispose();
+  arenaScene = null;
+
+  loadedModels?.dispose();
+  loadedModels = null;
+
+  proceduralTextures?.dispose();
+  proceduralTextures = null;
+
+  modelLoader.dispose();
+
   window.removeEventListener('beforeunload', cleanup);
   delete (window as { __SPACE_INVADERS_TELEMETRY__?: SceneTelemetrySnapshot })
     .__SPACE_INVADERS_TELEMETRY__;
 }
 
 window.addEventListener('beforeunload', cleanup);
-loop.start();
+void startAssetLoading();
 
 if (import.meta.hot) {
   import.meta.hot.dispose(cleanup);

@@ -255,3 +255,65 @@ canvas {
   border-color: #38f8ff;
   color: #38f8ff;
 }
+
+.loading-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 40%, rgba(10, 20, 46, 0.96) 0%, rgba(3, 5, 14, 0.99) 100%);
+  pointer-events: auto;
+  z-index: 30;
+}
+
+.loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.loading-status {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.loading-bar-track {
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  overflow: hidden;
+  box-shadow: inset 0 0 8px rgba(2, 6, 23, 0.85);
+}
+
+.loading-bar-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9 0%, #38f8ff 65%, #a855f7 100%);
+  box-shadow: 0 0 12px rgba(56, 248, 255, 0.65);
+  transition: width 120ms ease-out;
+}
+
+.loading-percent {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #38f8ff;
+  text-shadow: 0 0 10px rgba(56, 248, 255, 0.45);
+}
+
+.loading-error {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #fda4af;
+}
+
+.loading-retry-btn {
+  margin-top: 4px;
+}
