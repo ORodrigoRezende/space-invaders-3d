@@ -75,17 +75,23 @@ function dispatchEvents(): void {
         break;
       case 'invader_destroyed':
         audioManager.play('explosion');
-        arenaScene.spawnBurst(ev.x, ev.y, ev.z, INVADER_BURST_COLORS[ev.row ?? 3] ?? 0xf472b6, 16);
+        arenaScene.spawnExplosion(
+          ev.x,
+          ev.y,
+          ev.z,
+          INVADER_BURST_COLORS[ev.row ?? 3] ?? 0xf472b6,
+        );
         break;
       case 'barrier_hit':
         audioManager.play('barrier_hit');
-        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 8);
+        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 10);
         break;
       case 'projectile_clash':
-        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0x38f8ff, 8);
+        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0x38f8ff, 10);
         break;
       case 'player_hit':
         audioManager.play('damage');
+        arenaScene.spawnBurst(ev.x, ev.y, ev.z - 0.85, 0xff3b5c, 14);
         break;
       case 'ship_devoured':
       case 'game_over':
@@ -110,6 +116,7 @@ const hudOverlay = new HudOverlay(
       resetMatch(state, playerName);
       scoreSavedForRun = false;
       previousPhase = state.phase;
+      arenaScene.resetEffects();
       inputController.setEnabled(true);
       arenaScene.sync(state, 0);
       hudOverlay.sync(state);
@@ -122,6 +129,7 @@ const hudOverlay = new HudOverlay(
       resetMatch(state, state.playerName);
       scoreSavedForRun = false;
       previousPhase = state.phase;
+      arenaScene.resetEffects();
       inputController.setEnabled(true);
       arenaScene.sync(state, 0);
       hudOverlay.sync(state);
@@ -131,6 +139,7 @@ const hudOverlay = new HudOverlay(
       state.waveBannerTimer = 0;
       state.damageFlashTimer = 0;
       previousPhase = state.phase;
+      arenaScene?.resetEffects();
       inputController?.setEnabled(false);
       hudOverlay.renderScores(scoreStorage.loadScores());
       hudOverlay.sync(state);
