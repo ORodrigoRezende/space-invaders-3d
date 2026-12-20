@@ -24,7 +24,8 @@ const SKYBOX_FRAGMENT_SHADER = /* glsl */ `
   }
 
   float nebulaPattern(vec3 d) {
-    float band = exp(-pow(abs(d.y + d.x * 0.35 - 0.08) * 3.1, 2.0));
+    float bandArg = abs(d.y + d.x * 0.35 - 0.08) * 3.1;
+    float band = exp(-(bandArg * bandArg));
     float w1 = sin(d.x * 5.2 + d.z * 3.7) * 0.5 + 0.5;
     float w2 = sin(d.y * 8.4 - d.z * 6.1 + d.x * 2.5) * 0.5 + 0.5;
     float w3 = sin((d.x + d.y) * 11.3 + d.z * 7.8) * 0.5 + 0.5;
@@ -112,18 +113,21 @@ const PLANET_FRAGMENT_SHADER = /* glsl */ `
     albedo = mix(albedo, vec3(0.84, 0.88, 0.94), clouds * 0.78);
 
     // Subtle specular glint over sunlit oceans
-    vec3 H = normalize(L + V);
+    vec3 halfSum = L + V;
+    float halfLen = length(halfSum);
+    vec3 H = halfLen > 0.0001 ? halfSum / halfLen : N;
     float oceanSpec = pow(max(dot(N, H), 0.0), 42.0) * (1.0 - landMask) * (1.0 - clouds) * diffuse;
 
     // Warm sunlit side + soft twilight terminator scattering
     vec3 sunTint = vec3(1.0, 0.94, 0.86);
-    float terminator = exp(-pow(ndl * 6.5, 2.0));
+    float termArg = ndl * 6.5;
+    float terminator = exp(-(termArg * termArg));
     vec3 color = albedo * (diffuse * 1.15 * sunTint + vec3(0.015, 0.028, 0.055));
     color += vec3(0.18, 0.38, 0.75) * terminator * 0.18;
     color += vec3(0.85, 0.92, 1.0) * oceanSpec * 0.45;
 
     // Atmospheric Fresnel rim on sunlit horizon
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
+    float fresnel = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.6);
     float rimLit = smoothstep(-0.25, 0.65, ndl);
     color += mix(vec3(0.20, 0.52, 1.0), vec3(0.95, 0.76, 0.48), pow(max(dot(V, -L), 0.0), 2.0)) * fresnel * rimLit * 0.95;
 
@@ -152,7 +156,8 @@ const ATMOSPHERE_FRAGMENT_SHADER = /* glsl */ `
     vec3 L = normalize(uSunDir);
 
     float intensity = pow(clamp(0.68 - dot(N, -V), 0.0, 1.0), 3.2);
-    float sunFactor = smoothstep(-0.35, 0.55, dot(-N, L));
+    // BackSide does not flip vertex normals in custom ShaderMaterial, so use dot(N, L).
+    float sunFactor = smoothstep(-0.35, 0.55, dot(N, L));
     vec3 glowColor = mix(vec3(0.16, 0.48, 1.0), vec3(0.98, 0.78, 0.48), pow(max(dot(V, -L), 0.0), 3.0) * 0.6);
     gl_FragColor = vec4(glowColor * intensity * sunFactor * 1.15, intensity * sunFactor * 0.75);
   }
@@ -181,7 +186,8 @@ const RING_FRAGMENT_SHADER = /* glsl */ `
 
     float bands = 0.55 + 0.25 * sin(t * 42.0) + 0.2 * cos(t * 95.0);
     float edgeFade = smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.84, 1.0, t));
-    float cassiniGap = 1.0 - exp(-pow((t - 0.56) * 28.0, 2.0)) * 0.78;
+    float cassiniArg = (t - 0.56) * 28.0;
+    float cassiniGap = 1.0 - exp(-(cassiniArg * cassiniArg)) * 0.78;
 
     // Simple analytical planet shadow cast onto the ring
     vec3 toPoint = vWorldPos - uPlanetPos;
@@ -308,16 +314,18 @@ export class OrbitalEnvironment {
     envScene.add(nebB);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    pmremGenerator.compileEquirectangularShader();
-    const renderTarget = pmremGenerator.fromScene(envScene, 0.04);
-
-    // Dispose all temporary PMREM scene resources immediately.
-    envScene.traverse((obj) => {
-      const mesh = obj as { geometry?: THREE.BufferGeometry; material?: THREE.Material };
-      mesh.geometry?.dispose();
-      mesh.material?.dispose();
-    });
-    pmremGenerator.dispose();
+    let renderTarget: THREE.WebGLRenderTarget;
+    try {
+      renderTarget = pmremGenerator.fromScene(envScene, 0.04);
+    } finally {
+      // Dispose all temporary PMREM scene resources immediately even if fromScene throws.
+      envScene.traverse((obj) => {
+        const mesh = obj as { geometry?: THREE.BufferGeometry; material?: THREE.Material };
+        mesh.geometry?.dispose();
+        mesh.material?.dispose();
+      });
+      pmremGenerator.dispose();
+    }
 
     return renderTarget;
   }
@@ -496,6 +504,10 @@ export class OrbitalEnvironment {
     const materials = new Set<THREE.Material>();
 
     this.rootGroup.traverse((obj) => {
+      const light = obj as THREE.Light;
+      if (light.isLight && typeof light.dispose === 'function') {
+        light.dispose();
+      }
       const disposable = obj as {
         geometry?: THREE.BufferGeometry;
         material?: THREE.Material | THREE.Material[];

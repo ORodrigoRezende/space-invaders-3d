@@ -29,7 +29,8 @@ export const LIGHTING_CONFIG = {
   planetRadius: 48,
   planetAtmosphereRadius: 50.4,
   planetRotationSpeed: 0.014,
-  sunDiscPosition: { x: 96, y: 66, z: -165 } as Vec3Readonly,
+  // Aligned with sunDirection so skybox solar scatter matches the visible sun disc.
+  sunDiscPosition: { x: 140, y: 108, z: -97 } as Vec3Readonly,
 } as const;
 
 const TWO_PI = Math.PI * 2;

@@ -9,11 +9,17 @@ import {
 
 describe('lightingConfig', () => {
   it('defines valid finite lighting intensities, power-of-two shadow map, and unclipped skybox far plane', () => {
+    expect(Number.isFinite(LIGHTING_CONFIG.toneMappingExposure)).toBe(true);
     expect(LIGHTING_CONFIG.toneMappingExposure).toBeGreaterThan(0);
+    expect(Number.isFinite(LIGHTING_CONFIG.environmentIntensity)).toBe(true);
     expect(LIGHTING_CONFIG.environmentIntensity).toBeGreaterThan(0);
+    expect(Number.isFinite(LIGHTING_CONFIG.sunIntensity)).toBe(true);
     expect(LIGHTING_CONFIG.sunIntensity).toBeGreaterThan(0);
+    expect(Number.isFinite(LIGHTING_CONFIG.rimIntensity)).toBe(true);
     expect(LIGHTING_CONFIG.rimIntensity).toBeGreaterThan(0);
+    expect(Number.isFinite(LIGHTING_CONFIG.hemisphereIntensity)).toBe(true);
     expect(LIGHTING_CONFIG.hemisphereIntensity).toBeGreaterThan(0);
+    expect(Number.isFinite(LIGHTING_CONFIG.ambientIntensity)).toBe(true);
     expect(LIGHTING_CONFIG.ambientIntensity).toBeGreaterThan(0);
     expect(isPowerOfTwo(LIGHTING_CONFIG.shadowMapSize)).toBe(true);
     expect(ARENA_CONFIG.cameraFar).toBeGreaterThan(LIGHTING_CONFIG.skyboxRadius);
@@ -39,7 +45,14 @@ describe('lightingConfig', () => {
     expect(computePlanetRotation(0)).toBe(0);
     expect(computePlanetRotation(-10)).toBe(0);
     expect(computePlanetRotation(Number.NaN)).toBe(0);
+    expect(computePlanetRotation(Number.POSITIVE_INFINITY)).toBe(0);
     expect(computePlanetRotation(10, 0)).toBe(0);
+    expect(computePlanetRotation(10, Number.NaN)).toBe(0);
+
+    const negativeSpeed = computePlanetRotation(0.5, -1);
+    expect(negativeSpeed).toBeCloseTo(Math.PI * 2 - 0.5);
+    expect(negativeSpeed).toBeGreaterThanOrEqual(0);
+    expect(negativeSpeed).toBeLessThan(Math.PI * 2);
 
     const quarter = computePlanetRotation(Math.PI / 2, 1);
     expect(quarter).toBeCloseTo(Math.PI / 2);

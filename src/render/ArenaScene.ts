@@ -767,6 +767,9 @@ export class ArenaScene {
 
     window.removeEventListener('resize', this.handleResize);
 
+    // Dispose orbital environment first so its group is detached before the scene traverse.
+    this.orbitalEnvironment.dispose();
+
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
 
@@ -796,7 +799,6 @@ export class ArenaScene {
       material.dispose();
     }
 
-    this.orbitalEnvironment.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     if (this.renderer.domElement.parentElement === this.container) {
