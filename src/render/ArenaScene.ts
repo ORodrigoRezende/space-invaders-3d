@@ -1,57 +1,102 @@
 import * as THREE from 'three';
+import {
+  INVADER_ROW_PALETTE,
+  computeBarrierFissureIntensity,
+  getInvaderRowPalette,
+} from '../core/assetCatalog';
+import {
+  type CameraFeelOffsets,
+  type CameraFeelState,
+  addTrauma,
+  computeCameraOffsetsInto,
+  createCameraFeelOffsets,
+  createCameraFeelState,
+  resetCameraFeelState,
+  stepCameraFeel,
+} from '../core/cameraFeel';
 import { ARENA_CONFIG } from '../core/config';
+import { LIGHTING_CONFIG } from '../core/lightingConfig';
+import type { PostProcessSettings } from '../core/postProcessConfig';
+import {
+  DEFAULT_QUALITY_PRESET,
+  type QualityProfile,
+  getQualityProfile,
+} from '../core/qualityConfig';
 import type { SceneState } from '../core/sceneState';
+import { CockpitRig } from './CockpitRig';
+import type { AudioManager } from './AudioManager';
+import type { LoadedModels } from './ModelLoader';
+import { OrbitalEnvironment } from './OrbitalEnvironment';
+import { PostProcessingPipeline } from './PostProcessingPipeline';
+import type { ProceduralTextures } from './ProceduralTextures';
+import { VfxSystem } from './VfxSystem';
 
-const BG_COLOR = 0x03050c;
-const FOG_DENSITY = 0.013;
 const PLAYER_PROJECTILE_POOL_SIZE = 8;
 const ENEMY_PROJECTILE_POOL_SIZE = 16;
-const EXPLOSION_PARTICLE_COUNT = 72;
-const INVADER_ROW_COLORS: readonly number[] = [0xa855f7, 0x3b82f6, 0x22d3ee, 0xf472b6];
-const INVADER_ROW_EMISSIVE: readonly number[] = [0x6b21a8, 0x1d4ed8, 0x0e7490, 0xbe185d];
-const BARRIER_DAMAGE_COLORS: readonly number[] = [
-  0x991b1b,
-  0xdc2626,
-  0xea580c,
-  0xa1a1aa,
-  0x94a3b8,
-  0x94a3b8,
-];
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+] as const;
+
+export interface RenderMetrics {
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly geometries: number;
+  readonly textures: number;
+}
 
 export class ArenaScene {
   private readonly container: HTMLElement;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly postProcessing: PostProcessingPipeline;
+  private readonly orbitalEnvironment: OrbitalEnvironment;
+  private readonly proceduralTextures: ProceduralTextures;
+  private readonly sharedPrototypeGeometries: ReadonlySet<THREE.BufferGeometry>;
   private readonly starPositions: Float32Array;
   private readonly starColors: Float32Array;
   private readonly starPositionAttr: THREE.BufferAttribute;
   private readonly starColorAttr: THREE.BufferAttribute;
   private readonly scrollingGridGroup: THREE.Group;
-  private readonly cockpitGroup: THREE.Group;
-  private readonly cockpitTrimMaterial: THREE.MeshBasicMaterial;
+  private readonly cockpitRig: CockpitRig;
+  private readonly cameraFeelState: CameraFeelState = createCameraFeelState();
+  private readonly cameraOffsets: CameraFeelOffsets = createCameraFeelOffsets();
   private readonly invaderMeshes: THREE.Group[];
-  private readonly barrierMeshes: THREE.Mesh[];
+  private readonly barrierMeshes: THREE.Group[];
   private readonly barrierMaterials: THREE.MeshStandardMaterial[];
+  private readonly barrierLastHps: number[];
   private readonly playerProjectileMeshes: THREE.Mesh[];
   private readonly enemyProjectileMeshes: THREE.Mesh[];
-  private readonly particleMesh: THREE.InstancedMesh;
-  private readonly particlePos = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
-  private readonly particleVel = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
-  private readonly particleLife = new Float32Array(EXPLOSION_PARTICLE_COUNT);
-  private readonly particleMaxLife = new Float32Array(EXPLOSION_PARTICLE_COUNT);
-  private particleCursor = 0;
+  private readonly vfxSystem: VfxSystem;
+  private currentQualityProfile: QualityProfile;
   private readonly tempLookTarget = new THREE.Vector3();
-  private readonly tempDummy = new THREE.Object3D();
-  private readonly tempColor = new THREE.Color();
+  private readonly listenerPos = new THREE.Vector3();
+  private readonly listenerForward = new THREE.Vector3();
+  private readonly listenerUp = new THREE.Vector3();
+  private readonly moltenAmberColor = new THREE.Color(0xff9a2e);
   private disposed = false;
 
-  constructor(container: HTMLElement, initialState: SceneState) {
+  constructor(
+    container: HTMLElement,
+    initialState: SceneState,
+    models: LoadedModels,
+    textures: ProceduralTextures,
+    initialQuality: QualityProfile = getQualityProfile(DEFAULT_QUALITY_PRESET),
+  ) {
     this.container = container;
+    this.proceduralTextures = textures;
+    this.sharedPrototypeGeometries = models.prototypeGeometries;
+    this.currentQualityProfile = initialQuality;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(BG_COLOR);
-    this.scene.fog = new THREE.FogExp2(BG_COLOR, FOG_DENSITY);
+    this.scene.background = new THREE.Color(LIGHTING_CONFIG.fogColor);
+    this.scene.fog = new THREE.FogExp2(LIGHTING_CONFIG.fogColor, LIGHTING_CONFIG.fogDensity);
 
     const { width, height } = this.getViewportSize();
     this.camera = new THREE.PerspectiveCamera(
@@ -66,11 +111,26 @@ export class ArenaScene {
       antialias: true,
       powerPreference: 'default',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, this.currentQualityProfile.maxPixelRatio);
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = LIGHTING_CONFIG.toneMappingExposure;
+    this.renderer.shadowMap.enabled = this.currentQualityProfile.shadowsEnabled;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.info.autoReset = false;
     this.container.appendChild(this.renderer.domElement);
 
-    this.setupLights();
+    this.orbitalEnvironment = new OrbitalEnvironment(this.scene, this.renderer);
+    this.postProcessing = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      pixelRatio,
+    );
 
     const starResources = this.createStarfieldPoints(initialState);
     this.starPositions = starResources.positions;
@@ -82,13 +142,14 @@ export class ArenaScene {
     this.scrollingGridGroup = this.createArenaCorridor();
     this.scene.add(this.scrollingGridGroup);
 
-    const invaderResources = this.createInvaderMeshes(initialState);
+    const invaderResources = this.createInvaderMeshes(initialState, models.invadersByRow);
     this.invaderMeshes = invaderResources.meshes;
     this.scene.add(invaderResources.group);
 
-    const barrierResources = this.createBarrierMeshes(initialState);
+    const barrierResources = this.createBarrierMeshes(initialState, models.barrierPrototype);
     this.barrierMeshes = barrierResources.meshes;
     this.barrierMaterials = barrierResources.materials;
+    this.barrierLastHps = initialState.barriers.map((b) => b.hp);
     this.scene.add(barrierResources.group);
 
     const projectileResources = this.createProjectilePools();
@@ -96,15 +157,13 @@ export class ArenaScene {
     this.enemyProjectileMeshes = projectileResources.enemyMeshes;
     this.scene.add(projectileResources.group);
 
-    this.particleMesh = this.createParticlePool();
-    this.scene.add(this.particleMesh);
+    this.vfxSystem = new VfxSystem(this.scene);
 
-    const cockpitResources = this.createCockpitFrame();
-    this.cockpitGroup = cockpitResources.group;
-    this.cockpitTrimMaterial = cockpitResources.trimMaterial;
-    this.camera.add(this.cockpitGroup);
+    this.cockpitRig = new CockpitRig(models.cockpitPrototype, this.proceduralTextures);
+    this.camera.add(this.cockpitRig.getGroup());
     this.scene.add(this.camera);
 
+    this.applyQualityPreset(this.currentQualityProfile);
     this.sync(initialState);
     window.addEventListener('resize', this.handleResize);
   }
@@ -113,15 +172,6 @@ export class ArenaScene {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     return { width, height };
-  }
-
-  private setupLights(): void {
-    const ambient = new THREE.AmbientLight(0x4b5d8a, 0.9);
-    const hemisphere = new THREE.HemisphereLight(0x7aa6ff, 0x0b0f20, 0.8);
-    const directional = new THREE.DirectionalLight(0xcde2ff, 1.1);
-    directional.position.set(8, 18, 22);
-
-    this.scene.add(ambient, hemisphere, directional);
   }
 
   private createStarfieldPoints(initialState: SceneState): {
@@ -173,20 +223,33 @@ export class ArenaScene {
     const floorGeo = new THREE.BufferGeometry();
     floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorVertices, 3));
     const floorMat = new THREE.LineBasicMaterial({
-      color: 0x1c3d6e,
+      color: 0x3b82f6,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.28,
     });
     staticGroup.add(new THREE.LineSegments(floorGeo, floorMat));
+
+    // Subtle soft-shadow receiver plane aligned with tactical orbital floor.
+    const shadowPlaneGeo = new THREE.PlaneGeometry(ARENA_CONFIG.width, 64);
+    shadowPlaneGeo.rotateX(-Math.PI / 2);
+    const shadowPlaneMat = new THREE.ShadowMaterial({
+      opacity: 0.35,
+    });
+    const shadowPlane = new THREE.Mesh(shadowPlaneGeo, shadowPlaneMat);
+    shadowPlane.name = 'arena-shadow-receiver';
+    shadowPlane.position.set(0, 0.004, -18);
+    shadowPlane.receiveShadow = true;
+    staticGroup.add(shadowPlane);
 
     // Shared lateral glowing rails marking x = minX and x = maxX.
     const railGeo = new THREE.BoxGeometry(0.18, 0.16, length);
     const railMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
+      color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.2,
-      roughness: 0.3,
-      metalness: 0.6,
+      emissiveIntensity: 0.48,
+      roughness: 0.58,
+      metalness: 0.42,
+      envMapIntensity: 0.65,
     });
     const leftRail = new THREE.Mesh(railGeo, railMat);
     leftRail.position.set(ARENA_CONFIG.minX, 0.08, centerZ);
@@ -197,9 +260,9 @@ export class ArenaScene {
     // Subtle shared upper guide rails for corridor framing.
     const topRailGeo = new THREE.BoxGeometry(0.08, 0.08, length);
     const topRailMat = new THREE.MeshBasicMaterial({
-      color: 0x6366f1,
+      color: 0x60a5fa,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.18,
     });
     const topLeftRail = new THREE.Mesh(topRailGeo, topRailMat);
     topLeftRail.position.set(ARENA_CONFIG.minX, ARENA_CONFIG.height * 0.72, centerZ);
@@ -208,10 +271,15 @@ export class ArenaScene {
     staticGroup.add(topLeftRail, topRightRail);
 
     // Defense line marker clearly visible in first-person view at z = defenseLineZ.
-    const defenseMat = new THREE.MeshBasicMaterial({
+    const defenseMat = new THREE.MeshStandardMaterial({
       color: 0xff3b5c,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.65,
+      roughness: 0.52,
+      metalness: 0.35,
+      envMapIntensity: 0.65,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.9,
     });
     const defenseGeo = new THREE.BoxGeometry(ARENA_CONFIG.width, 0.08, 0.24);
     const defenseLine = new THREE.Mesh(defenseGeo, defenseMat);
@@ -227,18 +295,6 @@ export class ArenaScene {
     rightPylon.position.set(ARENA_CONFIG.maxX, 1.0, ARENA_CONFIG.defenseLineZ);
     rightPylon.name = 'defense-line-pylon-right';
     staticGroup.add(leftPylon, rightPylon);
-
-    // Distant horizon ring reinforcing the forward trajectory toward -Z.
-    const ringGeo = new THREE.RingGeometry(11.5, 11.9, 64);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x7c3aed,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.25,
-    });
-    const horizonRing = new THREE.Mesh(ringGeo, ringMat);
-    horizonRing.position.set(0, 4.5, ARENA_CONFIG.spawnZ - 26);
-    staticGroup.add(horizonRing);
 
     this.scene.add(staticGroup);
 
@@ -256,158 +312,109 @@ export class ArenaScene {
     const barGeo = new THREE.BufferGeometry();
     barGeo.setAttribute('position', new THREE.Float32BufferAttribute(barVertices, 3));
     const barMat = new THREE.LineBasicMaterial({
-      color: 0x2563eb,
+      color: 0x3b82f6,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.24,
     });
     scrollingGroup.add(new THREE.LineSegments(barGeo, barMat));
 
     return scrollingGroup;
   }
 
-  private createCockpitFrame(): {
-    group: THREE.Group;
-    trimMaterial: THREE.MeshBasicMaterial;
-  } {
-    const group = new THREE.Group();
-    group.name = 'fps-cockpit-frame';
-
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      emissive: 0x0b1224,
-      emissiveIntensity: 0.35,
-      roughness: 0.45,
-      metalness: 0.75,
-    });
-    const trimMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.75,
-    });
-
-    // Minimal lower console dash sitting below the central aiming sightline.
-    const dashGeo = new THREE.BoxGeometry(1.75, 0.14, 0.35);
-    const dash = new THREE.Mesh(dashGeo, hullMat);
-    dash.position.set(0, -0.52, -0.92);
-    dash.rotation.x = 0.2;
-    group.add(dash);
-
-    const dashTrimGeo = new THREE.BoxGeometry(1.36, 0.014, 0.02);
-    const dashTrim = new THREE.Mesh(dashTrimGeo, trimMat);
-    dashTrim.position.set(0, -0.445, -0.82);
-    group.add(dashTrim);
-
-    // Subtle shared angled lateral canopy struts.
-    const strutGeo = new THREE.BoxGeometry(0.032, 1.3, 0.05);
-    const leftStrut = new THREE.Mesh(strutGeo, hullMat);
-    leftStrut.position.set(-0.98, 0.02, -0.95);
-    leftStrut.rotation.z = -0.22;
-
-    const rightStrut = new THREE.Mesh(strutGeo, hullMat);
-    rightStrut.position.set(0.98, 0.02, -0.95);
-    rightStrut.rotation.z = 0.22;
-
-    const trimStrutGeo = new THREE.BoxGeometry(0.008, 1.24, 0.012);
-    const leftTrim = new THREE.Mesh(trimStrutGeo, trimMat);
-    leftTrim.position.set(-0.955, 0.02, -0.92);
-    leftTrim.rotation.z = -0.22;
-
-    const rightTrim = new THREE.Mesh(trimStrutGeo, trimMat);
-    rightTrim.position.set(0.955, 0.02, -0.92);
-    rightTrim.rotation.z = 0.22;
-
-    group.add(leftStrut, rightStrut, leftTrim, rightTrim);
-
-    // Minimalist cyan crosshair aligned with camera forward axis (-Z).
-    const crosshairGroup = new THREE.Group();
-    crosshairGroup.name = 'fps-crosshair';
-    crosshairGroup.position.set(0, 0, -1.1);
-
-    const crosshairMat = new THREE.MeshBasicMaterial({
-      color: 0x38f8ff,
-      transparent: true,
-      opacity: 0.9,
-      depthTest: false,
-      depthWrite: false,
-    });
-    const tickGeoH = new THREE.BoxGeometry(0.022, 0.0035, 0.002);
-    const tickGeoV = new THREE.BoxGeometry(0.0035, 0.022, 0.002);
-    const centerDotGeo = new THREE.BoxGeometry(0.0055, 0.0055, 0.002);
-
-    const leftTick = new THREE.Mesh(tickGeoH, crosshairMat);
-    leftTick.position.set(-0.024, 0, 0);
-    leftTick.renderOrder = 10;
-
-    const rightTick = new THREE.Mesh(tickGeoH, crosshairMat);
-    rightTick.position.set(0.024, 0, 0);
-    rightTick.renderOrder = 10;
-
-    const topTick = new THREE.Mesh(tickGeoV, crosshairMat);
-    topTick.position.set(0, 0.024, 0);
-    topTick.renderOrder = 10;
-
-    const bottomTick = new THREE.Mesh(tickGeoV, crosshairMat);
-    bottomTick.position.set(0, -0.024, 0);
-    bottomTick.renderOrder = 10;
-
-    const centerDot = new THREE.Mesh(centerDotGeo, crosshairMat);
-    centerDot.renderOrder = 10;
-
-    crosshairGroup.add(leftTick, rightTick, topTick, bottomTick, centerDot);
-    group.add(crosshairGroup);
-
-    return { group, trimMaterial: trimMat };
-  }
-
-  private createInvaderMeshes(initialState: SceneState): {
+  private createInvaderMeshes(
+    initialState: SceneState,
+    invadersByRow: readonly THREE.Group[],
+  ): {
     group: THREE.Group;
     meshes: THREE.Group[];
   } {
     const group = new THREE.Group();
     group.name = 'invader-formation';
 
-    const bodyGeo = new THREE.BoxGeometry(1.15, 0.72, 0.72);
-    const wingGeo = new THREE.BoxGeometry(0.36, 0.44, 0.56);
-    const crestGeo = new THREE.BoxGeometry(0.66, 0.24, 0.52);
-    const eyeGeo = new THREE.BoxGeometry(0.22, 0.14, 0.08);
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
-
-    const rowMaterials: THREE.MeshStandardMaterial[] = [];
-    for (let r = 0; r < ARENA_CONFIG.invaderRows; r++) {
-      rowMaterials.push(
-        new THREE.MeshStandardMaterial({
-          color: INVADER_ROW_COLORS[r] ?? 0xf472b6,
-          emissive: INVADER_ROW_EMISSIVE[r] ?? 0xbe185d,
-          emissiveIntensity: 0.75,
-          roughness: 0.35,
-          metalness: 0.5,
-        }),
-      );
+    interface RowMaterialSet {
+      primary: THREE.MeshStandardMaterial;
+      accent: THREE.MeshStandardMaterial;
+      visor: THREE.MeshStandardMaterial;
+      thruster: THREE.MeshStandardMaterial;
     }
+
+    const accentMaterial = new THREE.MeshStandardMaterial({
+      color: 0x2b3648,
+      emissive: 0x090f1c,
+      emissiveIntensity: 0.16,
+      roughness: 0.48,
+      metalness: 0.78,
+      normalMap: this.proceduralTextures.hullNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: this.proceduralTextures.hullRoughness,
+      metalnessMap: this.proceduralTextures.hullMetalness,
+      envMapIntensity: 0.85,
+    });
+
+    const rowMaterialSets: RowMaterialSet[] = INVADER_ROW_PALETTE.map((palette) => ({
+      primary: new THREE.MeshStandardMaterial({
+        color: palette.colorHex,
+        emissive: palette.emissiveHex,
+        emissiveIntensity: palette.emissiveIntensity,
+        roughness: 0.44,
+        metalness: 0.78,
+        normalMap: this.proceduralTextures.hullNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: this.proceduralTextures.hullRoughness,
+        metalnessMap: this.proceduralTextures.hullMetalness,
+        envMapIntensity: 0.85,
+      }),
+      accent: accentMaterial,
+      visor: new THREE.MeshStandardMaterial({
+        color: palette.visorHex,
+        emissive: palette.visorHex,
+        emissiveIntensity: 3.2,
+        roughness: 0.18,
+        metalness: 0.25,
+      }),
+      thruster: new THREE.MeshStandardMaterial({
+        color: palette.thrusterHex,
+        emissive: palette.thrusterHex,
+        emissiveIntensity: 4.8,
+        roughness: 0.2,
+        metalness: 0.25,
+      }),
+    }));
 
     const meshes: THREE.Group[] = [];
     for (let i = 0; i < initialState.formation.invaders.length; i++) {
       const inv = initialState.formation.invaders[i];
-      const mat = rowMaterials[inv.row] ?? rowMaterials[rowMaterials.length - 1];
+      const palette = getInvaderRowPalette(inv.row);
+      const prototype = invadersByRow[palette.row] ?? invadersByRow[invadersByRow.length - 1];
+      const matSet = rowMaterialSets[palette.row] ?? rowMaterialSets[rowMaterialSets.length - 1];
 
-      const ship = new THREE.Group();
+      const ship = prototype.clone(true);
       ship.name = `invader-${inv.id}`;
+      ship.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) {
+          return;
+        }
+        const partName = mesh.name || (mesh.material as THREE.Material)?.name || '';
+        if (partName.includes('visor')) {
+          mesh.material = matSet.visor;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+        } else if (partName.includes('thruster')) {
+          mesh.material = matSet.thruster;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+        } else if (partName.includes('accent')) {
+          mesh.material = matSet.accent;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        } else {
+          mesh.material = matSet.primary;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
 
-      const body = new THREE.Mesh(bodyGeo, mat);
-      const crest = new THREE.Mesh(crestGeo, mat);
-      crest.position.set(0, 0.46, 0);
-
-      const leftWing = new THREE.Mesh(wingGeo, mat);
-      leftWing.position.set(-0.72, -0.06, 0.06);
-      const rightWing = new THREE.Mesh(wingGeo, mat);
-      rightWing.position.set(0.72, -0.06, 0.06);
-
-      const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
-      leftEye.position.set(-0.26, 0.06, 0.37);
-      const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
-      rightEye.position.set(0.26, 0.06, 0.37);
-
-      ship.add(body, crest, leftWing, rightWing, leftEye, rightEye);
       ship.position.set(inv.x, inv.y, inv.z);
       meshes.push(ship);
       group.add(ship);
@@ -416,37 +423,60 @@ export class ArenaScene {
     return { group, meshes };
   }
 
-  private createBarrierMeshes(initialState: SceneState): {
+  private createBarrierMeshes(
+    initialState: SceneState,
+    barrierPrototype: THREE.Group,
+  ): {
     group: THREE.Group;
-    meshes: THREE.Mesh[];
+    meshes: THREE.Group[];
     materials: THREE.MeshStandardMaterial[];
   } {
     const group = new THREE.Group();
     group.name = 'barrier-shields';
 
-    const geo = new THREE.DodecahedronGeometry(1.0, 0);
-    const meshes: THREE.Mesh[] = [];
+    const meshes: THREE.Group[] = [];
     const materials: THREE.MeshStandardMaterial[] = [];
 
     for (let i = 0; i < initialState.barriers.length; i++) {
       const b = initialState.barriers[i];
+      const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
+      const damageRatio = b.maxHp > 0 ? Math.max(0, Math.min(1, 1 - b.hp / b.maxHp)) : 0;
+      const fissureHdrBoost = b.hp < b.maxHp ? 1.0 + damageRatio * 9.5 : 1.0;
       const mat = new THREE.MeshStandardMaterial({
-        color: BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8,
-        emissive: 0x1e293b,
-        emissiveIntensity: 0.45,
-        roughness: 0.85,
-        metalness: 0.2,
-        flatShading: true,
+        color: appearance.albedoHex,
+        map: this.proceduralTextures.rockAlbedo,
+        normalMap: this.proceduralTextures.rockNormal,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: this.proceduralTextures.rockRoughness,
+        roughness: 0.92,
+        metalness: 0.12,
+        envMapIntensity: 0.7,
+        emissiveMap: this.proceduralTextures.fissureEmissive,
+        emissive: appearance.fissureHex,
+        emissiveIntensity: appearance.emissiveIntensity * fissureHdrBoost,
       });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.name = `barrier-${b.id}`;
-      mesh.position.set(b.x, b.y, b.z);
-      mesh.scale.set(b.halfWidth, b.halfHeight, b.halfDepth);
-      mesh.rotation.set(0.2 * i, 0.55 * i, 0.1 * i);
+      if (b.hp < b.maxHp) {
+        mat.emissive.lerp(this.moltenAmberColor, 0.45);
+      }
 
-      meshes.push(mesh);
+      const asteroid = barrierPrototype.clone(true);
+      asteroid.name = `barrier-${b.id}`;
+      asteroid.position.set(b.x, b.y, b.z);
+      asteroid.scale.set(b.halfWidth, b.halfHeight, b.halfDepth);
+      // 180-degree alternating yaw preserves exact AABB extents while adding visual variety.
+      asteroid.rotation.set(0, i % 2 === 1 ? Math.PI : 0, 0);
+      asteroid.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.material = mat;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
+
+      meshes.push(asteroid);
       materials.push(mat);
-      group.add(mesh);
+      group.add(asteroid);
     }
 
     return { group, meshes, materials };
@@ -462,7 +492,9 @@ export class ArenaScene {
 
     const playerGeo = new THREE.CapsuleGeometry(0.11, 0.9, 6, 8);
     playerGeo.rotateX(Math.PI / 2);
-    const playerMat = new THREE.MeshBasicMaterial({ color: 0x38f8ff });
+    const playerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x38f8ff).multiplyScalar(3.4),
+    });
 
     const playerMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < PLAYER_PROJECTILE_POOL_SIZE; i++) {
@@ -475,7 +507,9 @@ export class ArenaScene {
 
     const enemyGeo = new THREE.CapsuleGeometry(0.14, 0.72, 6, 8);
     enemyGeo.rotateX(Math.PI / 2);
-    const enemyMat = new THREE.MeshBasicMaterial({ color: 0xa3e635 });
+    const enemyMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xa3e635).multiplyScalar(3.4),
+    });
 
     const enemyMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < ENEMY_PROJECTILE_POOL_SIZE; i++) {
@@ -489,114 +523,61 @@ export class ArenaScene {
     return { group, playerMeshes, enemyMeshes };
   }
 
-  private createParticlePool(): THREE.InstancedMesh {
-    const geo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const mesh = new THREE.InstancedMesh(geo, mat, EXPLOSION_PARTICLE_COUNT);
-    mesh.name = 'explosion-particles';
-    mesh.frustumCulled = false;
-
-    this.tempDummy.scale.set(0, 0, 0);
-    this.tempDummy.position.set(0, -100, 0);
-    this.tempDummy.updateMatrix();
-    this.tempColor.setHex(0xffffff);
-
-    for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
-      mesh.setMatrixAt(i, this.tempDummy.matrix);
-      mesh.setColorAt(i, this.tempColor);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) {
-      mesh.instanceColor.needsUpdate = true;
-    }
-
-    return mesh;
-  }
-
   public spawnBurst(x: number, y: number, z: number, colorHex: number, count = 12): void {
     if (this.disposed) {
       return;
     }
-    this.tempColor.setHex(colorHex);
-    const safeCount = Math.min(count, EXPLOSION_PARTICLE_COUNT);
-    for (let i = 0; i < safeCount; i++) {
-      const idx = this.particleCursor;
-      this.particleCursor = (this.particleCursor + 1) % EXPLOSION_PARTICLE_COUNT;
-      const p3 = idx * 3;
-
-      this.particlePos[p3] = x;
-      this.particlePos[p3 + 1] = y;
-      this.particlePos[p3 + 2] = z;
-
-      const angle = (Math.PI * 2 * i) / safeCount + Math.random() * 0.5;
-      const speed = 3.5 + Math.random() * 7.5;
-      this.particleVel[p3] = Math.cos(angle) * speed;
-      this.particleVel[p3 + 1] = (Math.random() - 0.3) * speed;
-      this.particleVel[p3 + 2] = Math.sin(angle) * speed;
-
-      const life = 0.35 + Math.random() * 0.3;
-      this.particleLife[idx] = life;
-      this.particleMaxLife[idx] = life;
-      this.particleMesh.setColorAt(idx, this.tempColor);
-    }
-    if (this.particleMesh.instanceColor) {
-      this.particleMesh.instanceColor.needsUpdate = true;
-    }
+    this.vfxSystem.spawnImpactBurst(x, y, z, colorHex, count);
   }
 
-  private updateParticles(dt: number): void {
-    if (dt <= 0) {
+  public spawnExplosion(x: number, y: number, z: number, colorHex: number): void {
+    if (this.disposed) {
       return;
     }
-    let anyUpdated = false;
-    for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
-      if (this.particleLife[i] <= 0) {
-        continue;
-      }
-      anyUpdated = true;
-      this.particleLife[i] = Math.max(0, this.particleLife[i] - dt);
-      const p3 = i * 3;
-
-      if (this.particleLife[i] === 0) {
-        this.tempDummy.scale.set(0, 0, 0);
-        this.tempDummy.position.set(0, -100, 0);
-      } else {
-        this.particlePos[p3] += this.particleVel[p3] * dt;
-        this.particlePos[p3 + 1] += this.particleVel[p3 + 1] * dt;
-        this.particlePos[p3 + 2] += this.particleVel[p3 + 2] * dt;
-        this.particleVel[p3 + 1] -= 5.0 * dt;
-
-        const ratio = this.particleLife[i] / this.particleMaxLife[i];
-        const scale = ratio * 1.4;
-        this.tempDummy.position.set(
-          this.particlePos[p3],
-          this.particlePos[p3 + 1],
-          this.particlePos[p3 + 2],
-        );
-        this.tempDummy.scale.set(scale, scale, scale);
-      }
-      this.tempDummy.updateMatrix();
-      this.particleMesh.setMatrixAt(i, this.tempDummy.matrix);
-    }
-
-    if (anyUpdated) {
-      this.particleMesh.instanceMatrix.needsUpdate = true;
-    }
+    this.vfxSystem.spawnExplosion(x, y, z, colorHex);
   }
 
-  public sync(state: Readonly<SceneState>, dt = 0): void {
+  public triggerTrauma(amount: number): void {
+    if (this.disposed) {
+      return;
+    }
+    addTrauma(this.cameraFeelState, amount);
+  }
+
+  public getCameraTrauma(): number {
+    return this.cameraFeelState.trauma;
+  }
+
+  public getCameraBankRoll(): number {
+    return this.cameraFeelState.bankAngleRad;
+  }
+
+  public resetEffects(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.vfxSystem.reset();
+    resetCameraFeelState(this.cameraFeelState);
+    computeCameraOffsetsInto(this.cameraFeelState, this.cameraOffsets);
+    this.cockpitRig.reset();
+  }
+
+  public sync(state: Readonly<SceneState>, dt = 0, moveAxis = 0): void {
     if (this.disposed) {
       return;
     }
 
+    stepCameraFeel(this.cameraFeelState, dt, moveAxis);
+    computeCameraOffsetsInto(this.cameraFeelState, this.cameraOffsets);
+
     this.camera.position.set(
-      state.camera.position.x,
-      state.camera.position.y,
-      state.camera.position.z,
+      state.camera.position.x + this.cameraOffsets.shakePosX,
+      state.camera.position.y + this.cameraOffsets.shakePosY,
+      state.camera.position.z + this.cameraOffsets.shakePosZ,
     );
-    this.camera.rotation.y = state.camera.yaw;
-    this.camera.rotation.x = state.camera.pitch;
-    this.camera.rotation.z = 0;
+    this.camera.rotation.y = state.camera.yaw + this.cameraOffsets.shakeYaw;
+    this.camera.rotation.x = state.camera.pitch + this.cameraOffsets.shakePitch;
+    this.camera.rotation.z = this.cameraOffsets.totalRollRad;
 
     if (this.camera.fov !== state.camera.fov) {
       this.camera.fov = state.camera.fov;
@@ -621,6 +602,7 @@ export class ArenaScene {
     this.starColorAttr.needsUpdate = true;
 
     this.scrollingGridGroup.position.z = state.gridScrollOffset;
+    this.orbitalEnvironment.update(state.elapsedTime);
 
     const invaders = state.formation.invaders;
     const invCount = Math.min(invaders.length, this.invaderMeshes.length);
@@ -650,6 +632,10 @@ export class ArenaScene {
     const barrierCount = Math.min(barriers.length, this.barrierMeshes.length);
     for (let i = 0; i < barrierCount; i++) {
       const b = barriers[i];
+      if (b.hp === this.barrierLastHps[i]) {
+        continue;
+      }
+      this.barrierLastHps[i] = b.hp;
       const mesh = this.barrierMeshes[i];
       const mat = this.barrierMaterials[i];
       mesh.visible = b.hp > 0;
@@ -657,25 +643,19 @@ export class ArenaScene {
         const ratio = b.hp / b.maxHp;
         const shrink = 0.62 + 0.38 * ratio;
         mesh.scale.set(b.halfWidth * shrink, b.halfHeight * shrink, b.halfDepth * shrink);
-        mat.color.setHex(BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8);
-        if (b.hp <= 2) {
-          mat.emissive.setHex(0x7f1d1d);
-          mat.emissiveIntensity = 0.85;
-        } else if (b.hp === 3) {
-          mat.emissive.setHex(0x7c2d12);
-          mat.emissiveIntensity = 0.65;
-        } else {
-          mat.emissive.setHex(0x1e293b);
-          mat.emissiveIntensity = 0.45;
+        const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
+        const damageRatio = b.maxHp > 0 ? Math.max(0, Math.min(1, 1 - b.hp / b.maxHp)) : 0;
+        const fissureHdrBoost = b.hp < b.maxHp ? 1.0 + damageRatio * 9.5 : 1.0;
+        mat.color.setHex(appearance.albedoHex);
+        mat.emissive.setHex(appearance.fissureHex);
+        if (b.hp < b.maxHp) {
+          mat.emissive.lerp(this.moltenAmberColor, 0.45);
         }
+        mat.emissiveIntensity = appearance.emissiveIntensity * fissureHdrBoost;
       }
     }
 
-    if (state.damageFlashTimer > 0) {
-      this.cockpitTrimMaterial.color.setHex(0xff3b5c);
-    } else {
-      this.cockpitTrimMaterial.color.setHex(0x38bdf8);
-    }
+    this.cockpitRig.sync(state, this.cameraOffsets, dt);
 
     const projectiles = state.projectiles;
     let playerPoolIdx = 0;
@@ -718,14 +698,93 @@ export class ArenaScene {
       this.enemyProjectileMeshes[i].visible = false;
     }
 
-    this.updateParticles(dt);
+    this.vfxSystem.update(dt, state.projectiles, state.formation.invaders);
+  }
+
+  public setPostProcessSettings(partial: Partial<PostProcessSettings>): PostProcessSettings {
+    return this.postProcessing.applySettings(partial);
+  }
+
+  public getPostProcessSettings(): PostProcessSettings {
+    return this.postProcessing.getSettings();
+  }
+
+  public applyQualityPreset(profile: QualityProfile): void {
+    if (this.disposed) {
+      return;
+    }
+    this.currentQualityProfile = profile;
+
+    const { width, height } = this.getViewportSize();
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
+    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(width, height);
+    this.postProcessing.setSize(width, height, pixelRatio);
+
+    this.vfxSystem.setDensityMultiplier(profile.particleDensity);
+    this.postProcessing.applySettings({
+      enabled: profile.postProcessingEnabled,
+      bloomEnabled: profile.bloomEnabled,
+      vignetteEnabled: profile.vignetteEnabled,
+      chromaticAberrationEnabled: profile.chromaticAberrationEnabled,
+    });
+
+    this.renderer.shadowMap.enabled = profile.shadowsEnabled;
+    this.orbitalEnvironment.setQualitySettings(
+      profile.shadowsEnabled,
+      profile.shadowMapSize,
+      profile.environmentIntensity,
+    );
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public getQualityProfile(): QualityProfile {
+    return this.currentQualityProfile;
+  }
+
+  public getPixelRatio(): number {
+    return this.renderer.getPixelRatio();
+  }
+
+  public getRenderMetrics(): RenderMetrics {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+    };
+  }
+
+  public syncAudioListener(audioManager: AudioManager): void {
+    if (this.disposed) {
+      return;
+    }
+    this.camera.getWorldPosition(this.listenerPos);
+    this.camera.getWorldDirection(this.listenerForward);
+    this.listenerUp.copy(this.camera.up).applyQuaternion(this.camera.quaternion).normalize();
+    audioManager.updateListener(
+      this.listenerPos.x,
+      this.listenerPos.y,
+      this.listenerPos.z,
+      this.listenerForward.x,
+      this.listenerForward.y,
+      this.listenerForward.z,
+      this.listenerUp.x,
+      this.listenerUp.y,
+      this.listenerUp.z,
+    );
   }
 
   public render(): void {
     if (this.disposed) {
       return;
     }
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.info.reset();
+    if (this.postProcessing.isEnabled()) {
+      this.postProcessing.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public getDomElement(): HTMLCanvasElement {
@@ -737,9 +796,15 @@ export class ArenaScene {
       return;
     }
     const { width, height } = this.getViewportSize();
+    const pixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      this.currentQualityProfile.maxPixelRatio,
+    );
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
+    this.postProcessing.setSize(width, height, pixelRatio);
   };
 
   public dispose(): void {
@@ -750,8 +815,17 @@ export class ArenaScene {
 
     window.removeEventListener('resize', this.handleResize);
 
+    // Dispose post-processing targets/passes before destroying renderer/context.
+    this.postProcessing.dispose();
+
+    // Dispose orbital environment, cockpit rig, and VFX pools before the scene traverse.
+    this.orbitalEnvironment.dispose();
+    this.cockpitRig.dispose();
+    this.vfxSystem.dispose();
+
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
 
     this.scene.traverse((object) => {
       const disposableObject = object as {
@@ -759,19 +833,31 @@ export class ArenaScene {
         material?: THREE.Material | THREE.Material[];
       };
 
-      if (disposableObject.geometry) {
+      if (disposableObject.geometry && !this.sharedPrototypeGeometries.has(disposableObject.geometry)) {
         geometries.add(disposableObject.geometry);
       }
 
-      if (Array.isArray(disposableObject.material)) {
-        for (const mat of disposableObject.material) {
-          materials.add(mat);
+      const mats = Array.isArray(disposableObject.material)
+        ? disposableObject.material
+        : disposableObject.material
+          ? [disposableObject.material]
+          : [];
+
+      for (const mat of mats) {
+        materials.add(mat);
+        const record = mat as unknown as Record<string, unknown>;
+        for (const slot of TEXTURE_SLOTS) {
+          const tex = record[slot];
+          if (tex instanceof THREE.Texture && !this.proceduralTextures.ownsTexture(tex)) {
+            textures.add(tex);
+          }
         }
-      } else if (disposableObject.material) {
-        materials.add(disposableObject.material);
       }
     });
 
+    for (const texture of textures) {
+      texture.dispose();
+    }
     for (const geometry of geometries) {
       geometry.dispose();
     }

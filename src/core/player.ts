@@ -62,15 +62,18 @@ export function createInitialPlayerState(): PlayerState {
   };
 }
 
-export function getAimDirection(yaw: number, pitch: number): Vec3 {
+export function getAimDirectionInto(yaw: number, pitch: number, out: Vec3): Vec3 {
   const cosPitch = Math.cos(pitch);
   const sinYaw = Math.sin(yaw);
   const cosYaw = Math.cos(yaw);
-  return {
-    x: sinYaw === 0 ? 0 : -sinYaw * cosPitch,
-    y: Math.sin(pitch),
-    z: cosYaw === 0 ? 0 : -cosYaw * cosPitch,
-  };
+  out.x = sinYaw === 0 ? 0 : -sinYaw * cosPitch;
+  out.y = Math.sin(pitch);
+  out.z = cosYaw === 0 ? 0 : -cosYaw * cosPitch;
+  return out;
+}
+
+export function getAimDirection(yaw: number, pitch: number): Vec3 {
+  return getAimDirectionInto(yaw, pitch, { x: 0, y: 0, z: 0 });
 }
 
 export function updatePlayerState(

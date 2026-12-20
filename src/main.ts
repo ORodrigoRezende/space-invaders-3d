@@ -1,10 +1,22 @@
 import './style.css';
+import type { AudioMixerSettings } from './core/audioConfig';
+import { CAMERA_FEEL_CONFIG } from './core/cameraFeel';
+import { DEFAULT_POST_PROCESS_SETTINGS } from './core/postProcessConfig';
+import {
+  DEFAULT_QUALITY_PRESET,
+  QUALITY_STORAGE_KEY,
+  type QualityPresetId,
+  getQualityProfile,
+  parseQualityPreset,
+} from './core/qualityConfig';
 import { type GamePhase, createSceneState, resetMatch, stepSceneState } from './core/sceneState';
 import { ArenaScene } from './render/ArenaScene';
 import { AudioManager } from './render/AudioManager';
 import { GameLoop } from './render/GameLoop';
 import { HudOverlay } from './render/HudOverlay';
 import { InputController } from './render/InputController';
+import { type LoadedModels, ModelLoader } from './render/ModelLoader';
+import { ProceduralTextures } from './render/ProceduralTextures';
 import { ScoreStorage } from './render/ScoreStorage';
 
 export interface SceneTelemetrySnapshot {
@@ -21,6 +33,20 @@ export interface SceneTelemetrySnapshot {
   readonly wave: number;
   readonly phase: string;
   readonly muted: boolean;
+  readonly audioMixer: AudioMixerSettings;
+  readonly gameOverPlayCount: number;
+  readonly spatialPlayCount: number;
+  readonly breachAlarmPlayCount: number;
+  readonly ambiencePlaying: boolean;
+  readonly postProcessEnabled: boolean;
+  readonly qualityPreset: QualityPresetId;
+  readonly pixelRatio: number;
+  readonly shadowsEnabled: boolean;
+  readonly particleDensity: number;
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly cameraTrauma: number;
+  readonly cameraBankRoll: number;
   readonly cameraPosition: {
     readonly x: number;
     readonly y: number;
@@ -36,44 +62,94 @@ declare global {
 
 const INVADER_BURST_COLORS: readonly number[] = [0xa855f7, 0x3b82f6, 0x22d3ee, 0xf472b6];
 
-const container = document.getElementById('app');
-if (!container) {
+const appContainer = document.getElementById('app');
+if (!appContainer) {
   throw new Error('Root container #app not found.');
 }
+const container: HTMLElement = appContainer;
 
 const state = createSceneState(Math.random, 'home');
-const arenaScene = new ArenaScene(container, state);
-const inputController = new InputController(arenaScene.getDomElement());
 const scoreStorage = new ScoreStorage();
 const audioManager = new AudioManager();
+const modelLoader = new ModelLoader();
+
+let loadedModels: LoadedModels | null = null;
+let proceduralTextures: ProceduralTextures | null = null;
+let arenaScene: ArenaScene | null = null;
+let inputController: InputController | null = null;
+let loop: GameLoop | null = null;
+let activeAbortController: AbortController | null = null;
+
 let scoreSavedForRun = false;
+let gameOverSoundPlayedForRun = false;
 let previousPhase: GamePhase = state.phase;
+let cleanedUp = false;
+
+function loadQualityPreset(): QualityPresetId {
+  try {
+    return parseQualityPreset(window.localStorage.getItem(QUALITY_STORAGE_KEY));
+  } catch {
+    return DEFAULT_QUALITY_PRESET;
+  }
+}
+
+function saveQualityPreset(preset: QualityPresetId): void {
+  try {
+    window.localStorage.setItem(QUALITY_STORAGE_KEY, preset);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+let currentQualityPreset: QualityPresetId = loadQualityPreset();
+let currentQualityProfile = getQualityProfile(currentQualityPreset);
 
 function dispatchEvents(): void {
+  if (!arenaScene) {
+    return;
+  }
   const events = state.events;
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     switch (ev.type) {
       case 'player_shot':
-        audioManager.play('shoot');
+        audioManager.playSpatial('shoot', ev.x, ev.y, ev.z - 0.8);
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.playerShot);
         break;
       case 'invader_destroyed':
-        audioManager.play('explosion');
-        arenaScene.spawnBurst(ev.x, ev.y, ev.z, INVADER_BURST_COLORS[ev.row ?? 3] ?? 0xf472b6, 16);
+        audioManager.playSpatial('explosion', ev.x, ev.y, ev.z);
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.invaderDestroyed);
+        arenaScene.spawnExplosion(
+          ev.x,
+          ev.y,
+          ev.z,
+          INVADER_BURST_COLORS[ev.row ?? 3] ?? 0xf472b6,
+        );
         break;
       case 'barrier_hit':
-        audioManager.play('barrier_hit');
-        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 8);
+        audioManager.playSpatial('barrier_hit', ev.x, ev.y, ev.z);
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.barrierHit);
+        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 10);
         break;
       case 'projectile_clash':
-        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0x38f8ff, 8);
+        audioManager.playSpatial('barrier_hit', ev.x, ev.y, ev.z);
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.projectileClash);
+        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0x38f8ff, 10);
         break;
       case 'player_hit':
         audioManager.play('damage');
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.playerHit);
+        arenaScene.spawnBurst(ev.x, ev.y, ev.z - 0.85, 0xff3b5c, 14);
         break;
       case 'ship_devoured':
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.shipDevoured);
+        audioManager.playBreachAlarm();
+        break;
       case 'game_over':
-        audioManager.play('game_over');
+        if (!gameOverSoundPlayedForRun) {
+          gameOverSoundPlayedForRun = true;
+          audioManager.play('game_over');
+        }
         break;
       case 'wave_cleared':
         break;
@@ -87,29 +163,43 @@ const hudOverlay = new HudOverlay(
   container,
   {
     onStartMatch(playerName) {
+      if (!arenaScene || !inputController) {
+        return;
+      }
       audioManager.unlock();
       resetMatch(state, playerName);
       scoreSavedForRun = false;
+      gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
+      arenaScene.resetEffects();
       inputController.setEnabled(true);
       arenaScene.sync(state, 0);
+      arenaScene.syncAudioListener(audioManager);
       hudOverlay.sync(state);
     },
     onRestartMatch() {
+      if (!arenaScene || !inputController) {
+        return;
+      }
       audioManager.unlock();
       resetMatch(state, state.playerName);
       scoreSavedForRun = false;
+      gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
+      arenaScene.resetEffects();
       inputController.setEnabled(true);
       arenaScene.sync(state, 0);
+      arenaScene.syncAudioListener(audioManager);
       hudOverlay.sync(state);
     },
     onReturnHome() {
       state.phase = 'home';
       state.waveBannerTimer = 0;
       state.damageFlashTimer = 0;
+      gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
-      inputController.setEnabled(false);
+      arenaScene?.resetEffects();
+      inputController?.setEnabled(false);
       hudOverlay.renderScores(scoreStorage.loadScores());
       hudOverlay.sync(state);
     },
@@ -117,37 +207,39 @@ const hudOverlay = new HudOverlay(
       audioManager.unlock();
       return audioManager.toggleMute();
     },
+    onChangeAudioMixer(partial) {
+      audioManager.unlock();
+      return audioManager.setMixerSettings(partial);
+    },
+    onTogglePostProcess() {
+      if (!arenaScene) {
+        return currentQualityProfile.postProcessingEnabled;
+      }
+      const nextEnabled = !arenaScene.getPostProcessSettings().enabled;
+      return arenaScene.setPostProcessSettings({ enabled: nextEnabled }).enabled;
+    },
+    onChangeQualityPreset(preset) {
+      const validPreset = parseQualityPreset(preset);
+      currentQualityPreset = validPreset;
+      currentQualityProfile = getQualityProfile(validPreset);
+      saveQualityPreset(validPreset);
+      arenaScene?.applyQualityPreset(currentQualityProfile);
+      return {
+        preset: validPreset,
+        postProcessEnabled:
+          arenaScene?.getPostProcessSettings().enabled ??
+          currentQualityProfile.postProcessingEnabled,
+      };
+    },
   },
-  audioManager.isMuted(),
+  audioManager.getMixerSettings(),
+  currentQualityProfile.postProcessingEnabled,
+  currentQualityPreset,
 );
 
-inputController.setEnabled(false);
 hudOverlay.renderScores(scoreStorage.loadScores());
 hudOverlay.sync(state);
-
-const loop = new GameLoop({
-  onUpdate(rawDeltaSeconds) {
-    const dt = stepSceneState(state, rawDeltaSeconds, inputController.sampleInput());
-    dispatchEvents();
-
-    if (state.phase !== previousPhase) {
-      inputController.setEnabled(state.phase === 'playing');
-      if (state.phase === 'gameover' && !scoreSavedForRun) {
-        scoreSavedForRun = true;
-        hudOverlay.renderScores(
-          scoreStorage.saveScore(state.playerName, state.score, state.wave),
-        );
-      }
-      previousPhase = state.phase;
-    }
-
-    arenaScene.sync(state, dt);
-    hudOverlay.sync(state);
-  },
-  onRender() {
-    arenaScene.render();
-  },
-});
+hudOverlay.setLoadingProgress(0, 'Inicializando ativos 3D...');
 
 const telemetryDescriptor: PropertyDescriptor = {
   configurable: true,
@@ -160,8 +252,16 @@ const telemetryDescriptor: PropertyDescriptor = {
       }
     }
 
+    const activeProfile = arenaScene?.getQualityProfile() ?? currentQualityProfile;
+    const renderMetrics = arenaScene?.getRenderMetrics() ?? {
+      drawCalls: 0,
+      triangles: 0,
+      geometries: 0,
+      textures: 0,
+    };
+
     return {
-      fps: loop.getFps(),
+      fps: loop?.getFps() ?? 0,
       elapsedTime: state.elapsedTime,
       starCount: state.stars.length,
       gridScrollOffset: state.gridScrollOffset,
@@ -174,6 +274,23 @@ const telemetryDescriptor: PropertyDescriptor = {
       wave: state.wave,
       phase: state.phase,
       muted: audioManager.isMuted(),
+      audioMixer: audioManager.getMixerSettings(),
+      gameOverPlayCount: audioManager.getGameOverPlayCount(),
+      spatialPlayCount: audioManager.getSpatialPlayCount(),
+      breachAlarmPlayCount: audioManager.getBreachAlarmPlayCount(),
+      ambiencePlaying: audioManager.isAmbiencePlaying(),
+      postProcessEnabled:
+        arenaScene?.getPostProcessSettings().enabled ?? DEFAULT_POST_PROCESS_SETTINGS.enabled,
+      qualityPreset: currentQualityPreset,
+      pixelRatio:
+        arenaScene?.getPixelRatio() ??
+        Math.min(window.devicePixelRatio || 1, activeProfile.maxPixelRatio),
+      shadowsEnabled: activeProfile.shadowsEnabled,
+      particleDensity: activeProfile.particleDensity,
+      drawCalls: renderMetrics.drawCalls,
+      triangles: renderMetrics.triangles,
+      cameraTrauma: arenaScene?.getCameraTrauma() ?? 0,
+      cameraBankRoll: arenaScene?.getCameraBankRoll() ?? 0,
       cameraPosition: {
         x: state.camera.position.x,
         y: state.camera.position.y,
@@ -187,24 +304,129 @@ if (import.meta.env.DEV) {
   Object.defineProperty(window, '__SPACE_INVADERS_TELEMETRY__', telemetryDescriptor);
 }
 
-let cleanedUp = false;
+async function startAssetLoading(): Promise<void> {
+  if (cleanedUp) {
+    return;
+  }
+  activeAbortController?.abort();
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  hudOverlay.setLoadingProgress(0, 'Carregando modelos táticos 3D...');
+
+  try {
+    const models = await modelLoader.loadAll((progress, label) => {
+      if (!cleanedUp && !controller.signal.aborted) {
+        hudOverlay.setLoadingProgress(progress, label);
+      }
+    }, controller.signal);
+
+    if (cleanedUp || controller.signal.aborted) {
+      models.dispose();
+      return;
+    }
+
+    loadedModels = models;
+    proceduralTextures = new ProceduralTextures();
+    arenaScene = new ArenaScene(
+      container,
+      state,
+      loadedModels,
+      proceduralTextures,
+      currentQualityProfile,
+    );
+    hudOverlay.setQualityPreset(currentQualityPreset);
+    hudOverlay.setPostProcessEnabled(arenaScene.getPostProcessSettings().enabled);
+    inputController = new InputController(arenaScene.getDomElement());
+    inputController.setEnabled(false);
+
+    const activeScene = arenaScene;
+    const activeInput = inputController;
+
+    loop = new GameLoop({
+      onUpdate(rawDeltaSeconds) {
+        const sampledInput = activeInput.sampleInput();
+        const dt = stepSceneState(state, rawDeltaSeconds, sampledInput);
+        dispatchEvents();
+
+        if (state.phase !== previousPhase) {
+          activeInput.setEnabled(state.phase === 'playing');
+          if (state.phase === 'gameover' && !scoreSavedForRun) {
+            scoreSavedForRun = true;
+            hudOverlay.renderScores(
+              scoreStorage.saveScore(state.playerName, state.score, state.wave),
+            );
+          }
+          previousPhase = state.phase;
+        }
+
+        const moveAxis =
+          state.phase === 'playing'
+            ? (sampledInput.moveRight ? 1 : 0) - (sampledInput.moveLeft ? 1 : 0)
+            : 0;
+        activeScene.sync(state, dt, moveAxis);
+        activeScene.syncAudioListener(audioManager);
+        hudOverlay.sync(state);
+      },
+      onRender() {
+        activeScene.render();
+      },
+    });
+
+    hudOverlay.setLoadingComplete();
+    loop.start();
+  } catch (error) {
+    if (cleanedUp || controller.signal.aborted) {
+      return;
+    }
+    if (error instanceof Error && error.name === 'AbortError') {
+      return;
+    }
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : 'Erro desconhecido ao carregar modelos 3D.';
+    hudOverlay.setLoadingError(message, () => {
+      void startAssetLoading();
+    });
+  }
+}
+
 function cleanup(): void {
   if (cleanedUp) {
     return;
   }
   cleanedUp = true;
-  loop.stop();
-  inputController.dispose();
+  activeAbortController?.abort();
+  activeAbortController = null;
+
+  loop?.stop();
+  loop = null;
+
+  inputController?.dispose();
+  inputController = null;
+
   hudOverlay.dispose();
   audioManager.dispose();
-  arenaScene.dispose();
+
+  arenaScene?.dispose();
+  arenaScene = null;
+
+  loadedModels?.dispose();
+  loadedModels = null;
+
+  proceduralTextures?.dispose();
+  proceduralTextures = null;
+
+  modelLoader.dispose();
+
   window.removeEventListener('beforeunload', cleanup);
   delete (window as { __SPACE_INVADERS_TELEMETRY__?: SceneTelemetrySnapshot })
     .__SPACE_INVADERS_TELEMETRY__;
 }
 
 window.addEventListener('beforeunload', cleanup);
-loop.start();
+void startAssetLoading();
 
 if (import.meta.hot) {
   import.meta.hot.dispose(cleanup);

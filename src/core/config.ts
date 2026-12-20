@@ -11,7 +11,7 @@ export const ARENA_CONFIG = {
   cameraEyeHeight: 2.2,
   cameraFov: 65,
   cameraNear: 0.1,
-  cameraFar: 200,
+  cameraFar: 420,
   playerMarginX: 1.4,
   playerMoveSpeed: 16,
   maxAimYawRad: (25 * Math.PI) / 180,
