@@ -19,6 +19,7 @@ import { LIGHTING_CONFIG } from '../core/lightingConfig';
 import type { PostProcessSettings } from '../core/postProcessConfig';
 import type { SceneState } from '../core/sceneState';
 import { CockpitRig } from './CockpitRig';
+import type { AudioManager } from './AudioManager';
 import type { LoadedModels } from './ModelLoader';
 import { OrbitalEnvironment } from './OrbitalEnvironment';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
@@ -61,6 +62,9 @@ export class ArenaScene {
   private readonly enemyProjectileMeshes: THREE.Mesh[];
   private readonly vfxSystem: VfxSystem;
   private readonly tempLookTarget = new THREE.Vector3();
+  private readonly listenerPos = new THREE.Vector3();
+  private readonly listenerForward = new THREE.Vector3();
+  private readonly listenerUp = new THREE.Vector3();
   private readonly moltenAmberColor = new THREE.Color(0xff9a2e);
   private disposed = false;
 
@@ -680,6 +684,26 @@ export class ArenaScene {
 
   public getPostProcessSettings(): PostProcessSettings {
     return this.postProcessing.getSettings();
+  }
+
+  public syncAudioListener(audioManager: AudioManager): void {
+    if (this.disposed) {
+      return;
+    }
+    this.camera.getWorldPosition(this.listenerPos);
+    this.camera.getWorldDirection(this.listenerForward);
+    this.listenerUp.copy(this.camera.up).applyQuaternion(this.camera.quaternion).normalize();
+    audioManager.updateListener(
+      this.listenerPos.x,
+      this.listenerPos.y,
+      this.listenerPos.z,
+      this.listenerForward.x,
+      this.listenerForward.y,
+      this.listenerForward.z,
+      this.listenerUp.x,
+      this.listenerUp.y,
+      this.listenerUp.z,
+    );
   }
 
   public render(): void {

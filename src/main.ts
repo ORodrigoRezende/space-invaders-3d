@@ -1,4 +1,5 @@
 import './style.css';
+import type { AudioMixerSettings } from './core/audioConfig';
 import { CAMERA_FEEL_CONFIG } from './core/cameraFeel';
 import { DEFAULT_POST_PROCESS_SETTINGS } from './core/postProcessConfig';
 import { type GamePhase, createSceneState, resetMatch, stepSceneState } from './core/sceneState';
@@ -25,6 +26,11 @@ export interface SceneTelemetrySnapshot {
   readonly wave: number;
   readonly phase: string;
   readonly muted: boolean;
+  readonly audioMixer: AudioMixerSettings;
+  readonly gameOverPlayCount: number;
+  readonly spatialPlayCount: number;
+  readonly breachAlarmPlayCount: number;
+  readonly ambiencePlaying: boolean;
   readonly postProcessEnabled: boolean;
   readonly cameraTrauma: number;
   readonly cameraBankRoll: number;
@@ -62,6 +68,7 @@ let loop: GameLoop | null = null;
 let activeAbortController: AbortController | null = null;
 
 let scoreSavedForRun = false;
+let gameOverSoundPlayedForRun = false;
 let previousPhase: GamePhase = state.phase;
 let cleanedUp = false;
 
@@ -74,11 +81,11 @@ function dispatchEvents(): void {
     const ev = events[i];
     switch (ev.type) {
       case 'player_shot':
-        audioManager.play('shoot');
+        audioManager.playSpatial('shoot', ev.x, ev.y, ev.z - 0.8);
         arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.playerShot);
         break;
       case 'invader_destroyed':
-        audioManager.play('explosion');
+        audioManager.playSpatial('explosion', ev.x, ev.y, ev.z);
         arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.invaderDestroyed);
         arenaScene.spawnExplosion(
           ev.x,
@@ -88,11 +95,12 @@ function dispatchEvents(): void {
         );
         break;
       case 'barrier_hit':
-        audioManager.play('barrier_hit');
+        audioManager.playSpatial('barrier_hit', ev.x, ev.y, ev.z);
         arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.barrierHit);
         arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 10);
         break;
       case 'projectile_clash':
+        audioManager.playSpatial('barrier_hit', ev.x, ev.y, ev.z);
         arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.projectileClash);
         arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0x38f8ff, 10);
         break;
@@ -103,10 +111,13 @@ function dispatchEvents(): void {
         break;
       case 'ship_devoured':
         arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.shipDevoured);
-        audioManager.play('game_over');
+        audioManager.playBreachAlarm();
         break;
       case 'game_over':
-        audioManager.play('game_over');
+        if (!gameOverSoundPlayedForRun) {
+          gameOverSoundPlayedForRun = true;
+          audioManager.play('game_over');
+        }
         break;
       case 'wave_cleared':
         break;
@@ -126,10 +137,12 @@ const hudOverlay = new HudOverlay(
       audioManager.unlock();
       resetMatch(state, playerName);
       scoreSavedForRun = false;
+      gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
       arenaScene.resetEffects();
       inputController.setEnabled(true);
       arenaScene.sync(state, 0);
+      arenaScene.syncAudioListener(audioManager);
       hudOverlay.sync(state);
     },
     onRestartMatch() {
@@ -139,16 +152,19 @@ const hudOverlay = new HudOverlay(
       audioManager.unlock();
       resetMatch(state, state.playerName);
       scoreSavedForRun = false;
+      gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
       arenaScene.resetEffects();
       inputController.setEnabled(true);
       arenaScene.sync(state, 0);
+      arenaScene.syncAudioListener(audioManager);
       hudOverlay.sync(state);
     },
     onReturnHome() {
       state.phase = 'home';
       state.waveBannerTimer = 0;
       state.damageFlashTimer = 0;
+      gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
       arenaScene?.resetEffects();
       inputController?.setEnabled(false);
@@ -159,6 +175,10 @@ const hudOverlay = new HudOverlay(
       audioManager.unlock();
       return audioManager.toggleMute();
     },
+    onChangeAudioMixer(partial) {
+      audioManager.unlock();
+      return audioManager.setMixerSettings(partial);
+    },
     onTogglePostProcess() {
       if (!arenaScene) {
         return DEFAULT_POST_PROCESS_SETTINGS.enabled;
@@ -167,7 +187,7 @@ const hudOverlay = new HudOverlay(
       return arenaScene.setPostProcessSettings({ enabled: nextEnabled }).enabled;
     },
   },
-  audioManager.isMuted(),
+  audioManager.getMixerSettings(),
   DEFAULT_POST_PROCESS_SETTINGS.enabled,
 );
 
@@ -200,6 +220,11 @@ const telemetryDescriptor: PropertyDescriptor = {
       wave: state.wave,
       phase: state.phase,
       muted: audioManager.isMuted(),
+      audioMixer: audioManager.getMixerSettings(),
+      gameOverPlayCount: audioManager.getGameOverPlayCount(),
+      spatialPlayCount: audioManager.getSpatialPlayCount(),
+      breachAlarmPlayCount: audioManager.getBreachAlarmPlayCount(),
+      ambiencePlaying: audioManager.isAmbiencePlaying(),
       postProcessEnabled:
         arenaScene?.getPostProcessSettings().enabled ?? DEFAULT_POST_PROCESS_SETTINGS.enabled,
       cameraTrauma: arenaScene?.getCameraTrauma() ?? 0,
@@ -271,6 +296,7 @@ async function startAssetLoading(): Promise<void> {
             ? (sampledInput.moveRight ? 1 : 0) - (sampledInput.moveLeft ? 1 : 0)
             : 0;
         activeScene.sync(state, dt, moveAxis);
+        activeScene.syncAudioListener(audioManager);
         hudOverlay.sync(state);
       },
       onRender() {

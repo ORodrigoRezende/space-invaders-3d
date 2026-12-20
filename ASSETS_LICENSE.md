@@ -21,6 +21,7 @@ Este arquivo registra a origem e a licença de todos os assets utilizados no pro
 | `public/assets/models/cockpit_frame.glb` | Modelo 3D `.glb` (Cabine militar tática: console inferior, colunas laterais, arco superior) | Autoral procedural via `scripts/generate-models.mjs` + Three.js `GLTFExporter` (REAL-02) | Mesma licença do repositório |
 | `src/render/ProceduralTextures.ts` | Mapas PBR procedurais (`normalMap` Sobel, `roughnessMap`, `metalnessMap`, `rockAlbedo`, `fissureEmissive`) | Autoral (síntese procedural via `THREE.DataTexture`, REAL-02) | Mesma licença do repositório |
 | `src/render/CockpitRig.ts` | Textura procedural de bordas/micro-reflexos e micro-arranhões do vidro do canopy (`canopyEdgeTexture`) | Autoral (síntese procedural via `THREE.DataTexture`, REAL-05) | Mesma licença do repositório |
+| `src/render/AudioManager.ts` | Ambiência espacial contínua de cabine (zumbido de reator 55–110 Hz, ventilação filtrada e shimmer orbital) e alarme descendente de ruptura de casco (`playBreachAlarm`) | Autoral (síntese procedural via Web Audio `AudioBuffer`, REAL-06) | Mesma licença do repositório |
 
 ## Fontes Livres Aprovadas para Próximos Cards (REAL-03..REAL-07)
 
