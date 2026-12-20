@@ -42,11 +42,13 @@ function sanitizeNormalizedAxis(value: number): number {
   return clamp(value, -1, 1);
 }
 
-export function getPlayerBoundsX(): { min: number; max: number } {
-  return {
-    min: ARENA_CONFIG.minX + ARENA_CONFIG.playerMarginX,
-    max: ARENA_CONFIG.maxX - ARENA_CONFIG.playerMarginX,
-  };
+const PLAYER_BOUNDS_X = {
+  min: ARENA_CONFIG.minX + ARENA_CONFIG.playerMarginX,
+  max: ARENA_CONFIG.maxX - ARENA_CONFIG.playerMarginX,
+} as const;
+
+export function getPlayerBoundsX(): { readonly min: number; readonly max: number } {
+  return PLAYER_BOUNDS_X;
 }
 
 export function createInitialPlayerState(): PlayerState {
@@ -62,10 +64,12 @@ export function createInitialPlayerState(): PlayerState {
 
 export function getAimDirection(yaw: number, pitch: number): Vec3 {
   const cosPitch = Math.cos(pitch);
+  const sinYaw = Math.sin(yaw);
+  const cosYaw = Math.cos(yaw);
   return {
-    x: -Math.sin(yaw) * cosPitch,
+    x: sinYaw === 0 ? 0 : -sinYaw * cosPitch,
     y: Math.sin(pitch),
-    z: -Math.cos(yaw) * cosPitch,
+    z: cosYaw === 0 ? 0 : -cosYaw * cosPitch,
   };
 }
 
@@ -79,8 +83,11 @@ export function updatePlayerState(
   }
 
   const moveAxis = (input.moveRight ? 1 : 0) - (input.moveLeft ? 1 : 0);
-  const bounds = getPlayerBoundsX();
-  player.x = clamp(player.x + moveAxis * ARENA_CONFIG.playerMoveSpeed * dt, bounds.min, bounds.max);
+  player.x = clamp(
+    player.x + moveAxis * ARENA_CONFIG.playerMoveSpeed * dt,
+    PLAYER_BOUNDS_X.min,
+    PLAYER_BOUNDS_X.max,
+  );
 
   const normX = sanitizeNormalizedAxis(input.aimNormX);
   const normY = sanitizeNormalizedAxis(input.aimNormY);
