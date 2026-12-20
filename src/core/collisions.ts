@@ -1,3 +1,4 @@
+import { damageBarrier, projectileHitsBarrier } from './barriers';
 import { ARENA_CONFIG } from './config';
 import { type Invader, killInvader } from './invaders';
 import type { SceneState } from './sceneState';
@@ -86,6 +87,32 @@ export function resolveCollisions(state: SceneState): void {
           x: (a.x + b.x) * 0.5,
           y: (a.y + b.y) * 0.5,
           z: (a.z + b.z) * 0.5,
+        });
+        break;
+      }
+    }
+  }
+
+  // 1b. Both player and enemy projectiles vs active destructible barriers (CA-10).
+  const barriers = state.barriers;
+  for (let i = 0; i < projectiles.length; i++) {
+    const p = projectiles[i];
+    if (!p.active) {
+      continue;
+    }
+    for (let bIdx = 0; bIdx < barriers.length; bIdx++) {
+      const barrier = barriers[bIdx];
+      if (barrier.hp <= 0) {
+        continue;
+      }
+      if (projectileHitsBarrier(p, barrier)) {
+        p.active = false;
+        damageBarrier(barrier);
+        events.push({
+          type: 'barrier_hit',
+          x: p.x,
+          y: p.y,
+          z: p.z,
         });
         break;
       }

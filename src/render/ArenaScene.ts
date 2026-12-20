@@ -8,6 +8,14 @@ const PLAYER_PROJECTILE_POOL_SIZE = 8;
 const ENEMY_PROJECTILE_POOL_SIZE = 16;
 const INVADER_ROW_COLORS: readonly number[] = [0xa855f7, 0x3b82f6, 0x22d3ee, 0xf472b6];
 const INVADER_ROW_EMISSIVE: readonly number[] = [0x6b21a8, 0x1d4ed8, 0x0e7490, 0xbe185d];
+const BARRIER_DAMAGE_COLORS: readonly number[] = [
+  0x991b1b,
+  0xdc2626,
+  0xea580c,
+  0xa1a1aa,
+  0x94a3b8,
+  0x94a3b8,
+];
 
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -22,6 +30,8 @@ export class ArenaScene {
   private readonly cockpitGroup: THREE.Group;
   private readonly cockpitTrimMaterial: THREE.MeshBasicMaterial;
   private readonly invaderMeshes: THREE.Group[];
+  private readonly barrierMeshes: THREE.Mesh[];
+  private readonly barrierMaterials: THREE.MeshStandardMaterial[];
   private readonly playerProjectileMeshes: THREE.Mesh[];
   private readonly enemyProjectileMeshes: THREE.Mesh[];
   private readonly tempLookTarget = new THREE.Vector3();
@@ -66,6 +76,11 @@ export class ArenaScene {
     const invaderResources = this.createInvaderMeshes(initialState);
     this.invaderMeshes = invaderResources.meshes;
     this.scene.add(invaderResources.group);
+
+    const barrierResources = this.createBarrierMeshes(initialState);
+    this.barrierMeshes = barrierResources.meshes;
+    this.barrierMaterials = barrierResources.materials;
+    this.scene.add(barrierResources.group);
 
     const projectileResources = this.createProjectilePools();
     this.playerProjectileMeshes = projectileResources.playerMeshes;
@@ -389,6 +404,42 @@ export class ArenaScene {
     return { group, meshes };
   }
 
+  private createBarrierMeshes(initialState: SceneState): {
+    group: THREE.Group;
+    meshes: THREE.Mesh[];
+    materials: THREE.MeshStandardMaterial[];
+  } {
+    const group = new THREE.Group();
+    group.name = 'barrier-shields';
+
+    const geo = new THREE.DodecahedronGeometry(1.0, 0);
+    const meshes: THREE.Mesh[] = [];
+    const materials: THREE.MeshStandardMaterial[] = [];
+
+    for (let i = 0; i < initialState.barriers.length; i++) {
+      const b = initialState.barriers[i];
+      const mat = new THREE.MeshStandardMaterial({
+        color: BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8,
+        emissive: 0x1e293b,
+        emissiveIntensity: 0.45,
+        roughness: 0.85,
+        metalness: 0.2,
+        flatShading: true,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = `barrier-${b.id}`;
+      mesh.position.set(b.x, b.y, b.z);
+      mesh.scale.set(b.halfWidth, b.halfHeight, b.halfDepth);
+      mesh.rotation.set(0.2 * i, 0.55 * i, 0.1 * i);
+
+      meshes.push(mesh);
+      materials.push(mat);
+      group.add(mesh);
+    }
+
+    return { group, meshes, materials };
+  }
+
   private createProjectilePools(): {
     group: THREE.Group;
     playerMeshes: THREE.Mesh[];
@@ -469,7 +520,10 @@ export class ArenaScene {
     for (let i = 0; i < invCount; i++) {
       const inv = invaders[i];
       const mesh = this.invaderMeshes[i];
-      const isDevouring = state.phase === 'devouring' && state.devouringInvaderId === inv.id;
+      const isDevouring =
+        state.devouringInvaderId === inv.id &&
+        (state.phase === 'devouring' ||
+          (state.phase === 'gameover' && state.gameOverReason === 'devoured'));
       mesh.visible = inv.alive || isDevouring;
       if (inv.alive) {
         if (isDevouring) {
@@ -481,6 +535,31 @@ export class ArenaScene {
           mesh.scale.set(1, 1, 1);
           const bob = Math.sin(state.elapsedTime * 2.8 + inv.col * 0.55 + inv.row * 0.8) * 0.12;
           mesh.position.set(inv.x, inv.y + bob, inv.z);
+        }
+      }
+    }
+
+    const barriers = state.barriers;
+    const barrierCount = Math.min(barriers.length, this.barrierMeshes.length);
+    for (let i = 0; i < barrierCount; i++) {
+      const b = barriers[i];
+      const mesh = this.barrierMeshes[i];
+      const mat = this.barrierMaterials[i];
+      mesh.visible = b.hp > 0;
+      if (b.hp > 0) {
+        const ratio = b.hp / b.maxHp;
+        const shrink = 0.62 + 0.38 * ratio;
+        mesh.scale.set(b.halfWidth * shrink, b.halfHeight * shrink, b.halfDepth * shrink);
+        mat.color.setHex(BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8);
+        if (b.hp <= 2) {
+          mat.emissive.setHex(0x7f1d1d);
+          mat.emissiveIntensity = 0.85;
+        } else if (b.hp === 3) {
+          mat.emissive.setHex(0x7c2d12);
+          mat.emissiveIntensity = 0.65;
+        } else {
+          mat.emissive.setHex(0x1e293b);
+          mat.emissiveIntensity = 0.45;
         }
       }
     }

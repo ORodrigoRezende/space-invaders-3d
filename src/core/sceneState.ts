@@ -1,3 +1,4 @@
+import { type Barrier, createBarriers } from './barriers';
 import { type FirstPersonCameraState, createInitialCameraState } from './camera';
 import { type GameEvent, resolveCollisions } from './collisions';
 import { ARENA_CONFIG } from './config';
@@ -26,6 +27,7 @@ export interface SceneState {
   camera: FirstPersonCameraState;
   player: PlayerState;
   formation: InvaderFormation;
+  barriers: Barrier[];
   projectiles: Projectile[];
   nextProjectileId: number;
   elapsedTime: number;
@@ -46,6 +48,7 @@ export function createSceneState(rng: RngFn = Math.random): SceneState {
     camera: createInitialCameraState(),
     player: createInitialPlayerState(),
     formation: createInvaderFormation(ARENA_CONFIG.initialLevel),
+    barriers: createBarriers(),
     projectiles: [],
     nextProjectileId: 1,
     elapsedTime: 0,
