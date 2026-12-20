@@ -1,8 +1,10 @@
 import './style.css';
-import { createSceneState, stepSceneState } from './core/sceneState';
+import { type GamePhase, createSceneState, resetMatch, stepSceneState } from './core/sceneState';
 import { ArenaScene } from './render/ArenaScene';
 import { GameLoop } from './render/GameLoop';
+import { HudOverlay } from './render/HudOverlay';
 import { InputController } from './render/InputController';
+import { ScoreStorage } from './render/ScoreStorage';
 
 export interface SceneTelemetrySnapshot {
   readonly fps: number;
@@ -15,6 +17,7 @@ export interface SceneTelemetrySnapshot {
   readonly activeProjectileCount: number;
   readonly score: number;
   readonly lives: number;
+  readonly wave: number;
   readonly phase: string;
   readonly cameraPosition: {
     readonly x: number;
@@ -34,14 +37,62 @@ if (!container) {
   throw new Error('Root container #app not found.');
 }
 
-const state = createSceneState();
+const state = createSceneState(Math.random, 'home');
 const arenaScene = new ArenaScene(container, state);
 const inputController = new InputController(arenaScene.getDomElement());
+const scoreStorage = new ScoreStorage();
+let scoreSavedForRun = false;
+let previousPhase: GamePhase = state.phase;
+
+const hudOverlay = new HudOverlay(container, {
+  onStartMatch(playerName) {
+    resetMatch(state, playerName);
+    scoreSavedForRun = false;
+    previousPhase = state.phase;
+    inputController.setEnabled(true);
+    arenaScene.sync(state);
+    hudOverlay.sync(state);
+  },
+  onRestartMatch() {
+    resetMatch(state, state.playerName);
+    scoreSavedForRun = false;
+    previousPhase = state.phase;
+    inputController.setEnabled(true);
+    arenaScene.sync(state);
+    hudOverlay.sync(state);
+  },
+  onReturnHome() {
+    state.phase = 'home';
+    state.waveBannerTimer = 0;
+    state.damageFlashTimer = 0;
+    previousPhase = state.phase;
+    inputController.setEnabled(false);
+    hudOverlay.renderScores(scoreStorage.loadScores());
+    hudOverlay.sync(state);
+  },
+});
+
+inputController.setEnabled(false);
+hudOverlay.renderScores(scoreStorage.loadScores());
+hudOverlay.sync(state);
 
 const loop = new GameLoop({
   onUpdate(rawDeltaSeconds) {
     stepSceneState(state, rawDeltaSeconds, inputController.sampleInput());
+
+    if (state.phase !== previousPhase) {
+      inputController.setEnabled(state.phase === 'playing');
+      if (state.phase === 'gameover' && !scoreSavedForRun) {
+        scoreSavedForRun = true;
+        hudOverlay.renderScores(
+          scoreStorage.saveScore(state.playerName, state.score, state.wave),
+        );
+      }
+      previousPhase = state.phase;
+    }
+
     arenaScene.sync(state);
+    hudOverlay.sync(state);
   },
   onRender() {
     arenaScene.render();
@@ -70,6 +121,7 @@ const telemetryDescriptor: PropertyDescriptor = {
       activeProjectileCount,
       score: state.score,
       lives: state.lives,
+      wave: state.wave,
       phase: state.phase,
       cameraPosition: {
         x: state.camera.position.x,
@@ -92,6 +144,7 @@ function cleanup(): void {
   cleanedUp = true;
   loop.stop();
   inputController.dispose();
+  hudOverlay.dispose();
   arenaScene.dispose();
   window.removeEventListener('beforeunload', cleanup);
   delete (window as { __SPACE_INVADERS_TELEMETRY__?: SceneTelemetrySnapshot })

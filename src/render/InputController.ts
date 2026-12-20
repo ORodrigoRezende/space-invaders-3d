@@ -14,6 +14,7 @@ export class InputController {
   private aimNormX = 0;
   private aimNormY = 0;
   private fireQueued = false;
+  private enabled = true;
   private disposed = false;
 
   private readonly sampledInput: PlayerInput = {
@@ -47,7 +48,7 @@ export class InputController {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
-    if (this.disposed) {
+    if (this.disposed || !this.enabled) {
       return;
     }
 
@@ -104,7 +105,7 @@ export class InputController {
   };
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
-    if (this.disposed || event.button !== 0) {
+    if (this.disposed || !this.enabled || event.button !== 0) {
       return;
     }
     this.updateAimFromClientCoords(event.clientX, event.clientY);
@@ -117,7 +118,26 @@ export class InputController {
     this.fireQueued = false;
   };
 
+  public setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) {
+      return;
+    }
+    this.enabled = enabled;
+    if (!enabled) {
+      this.moveLeft = false;
+      this.moveRight = false;
+      this.fireQueued = false;
+    }
+  }
+
   public sampleInput(): Readonly<PlayerInput> {
+    if (!this.enabled) {
+      this.sampledInput.moveLeft = false;
+      this.sampledInput.moveRight = false;
+      this.sampledInput.fireRequested = false;
+      this.fireQueued = false;
+      return this.sampledInput;
+    }
     this.sampledInput.moveLeft = this.moveLeft;
     this.sampledInput.moveRight = this.moveRight;
     this.sampledInput.aimNormX = this.aimNormX;

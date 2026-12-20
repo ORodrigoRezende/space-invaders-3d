@@ -12,7 +12,7 @@ describe('collisions', () => {
   });
 
   it('destroys invaders, adds row-based score (10/20/30/40), and triggers lateral regrouping', () => {
-    const state = createSceneState(() => 0.5);
+    const state = createSceneState(() => 0.5, 'playing');
     const targetRow3 = state.formation.invaders.find((i) => i.row === 3 && i.col === 3)!;
     const leftNeighbor = state.formation.invaders.find((i) => i.row === 3 && i.col === 2)!;
     const initialLeftTarget = leftNeighbor.targetOffsetX;
@@ -62,7 +62,7 @@ describe('collisions', () => {
   });
 
   it('neutralizes colliding player and enemy projectiles (CA-09)', () => {
-    const state = createSceneState(() => 0.5);
+    const state = createSceneState(() => 0.5, 'playing');
     state.projectiles.push(
       {
         id: 1,
@@ -99,7 +99,7 @@ describe('collisions', () => {
   });
 
   it('deducts player lives, sets red flash timer, and triggers game over at 0 lives (CA-08)', () => {
-    const state = createSceneState(() => 0.5);
+    const state = createSceneState(() => 0.5, 'playing');
     expect(state.lives).toBe(3);
 
     for (let hit = 1; hit <= 3; hit++) {
@@ -128,7 +128,7 @@ describe('collisions', () => {
   });
 
   it('triggers devouring sequence and game over when an invader breaches defenseLineZ (CA-12)', () => {
-    const state = createSceneState(() => 0.5);
+    const state = createSceneState(() => 0.5, 'playing');
     const breacher = state.formation.invaders[27];
     breacher.z = ARENA_CONFIG.defenseLineZ;
 

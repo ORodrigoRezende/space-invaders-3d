@@ -41,7 +41,7 @@ describe('barriers', () => {
   });
 
   it('absorbs both player and enemy shots until HP reaches 0, then lets shots pass through (CA-10)', () => {
-    const state = createSceneState(() => 0.5);
+    const state = createSceneState(() => 0.5, 'playing');
     const center = state.barriers[2];
 
     for (let i = 1; i <= 5; i++) {

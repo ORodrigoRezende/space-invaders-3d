@@ -16,10 +16,12 @@ import {
   updatePlayerState,
 } from './player';
 import { type Projectile, trySpawnPlayerProjectile, updateProjectiles } from './projectiles';
+import { DEFAULT_PLAYER_NAME, sanitizePlayerName } from './scoreboard';
 import { type RngFn, type Star, createStarfield, updateStarfield } from './starfield';
 import { clampDeltaTime } from './time';
+import { advanceWave, isWaveCleared } from './waves';
 
-export type GamePhase = 'playing' | 'devouring' | 'gameover';
+export type GamePhase = 'home' | 'playing' | 'devouring' | 'gameover';
 export type GameOverReason = 'lives' | 'devoured' | null;
 
 export interface SceneState {
@@ -34,6 +36,9 @@ export interface SceneState {
   gridScrollOffset: number;
   score: number;
   lives: number;
+  wave: number;
+  playerName: string;
+  waveBannerTimer: number;
   phase: GamePhase;
   gameOverReason: GameOverReason;
   damageFlashTimer: number;
@@ -42,7 +47,10 @@ export interface SceneState {
   events: GameEvent[];
 }
 
-export function createSceneState(rng: RngFn = Math.random): SceneState {
+export function createSceneState(
+  rng: RngFn = Math.random,
+  initialPhase: GamePhase = 'home',
+): SceneState {
   return {
     stars: createStarfield(ARENA_CONFIG.starCount, rng),
     camera: createInitialCameraState(),
@@ -55,13 +63,36 @@ export function createSceneState(rng: RngFn = Math.random): SceneState {
     gridScrollOffset: 0,
     score: 0,
     lives: ARENA_CONFIG.initialLives,
-    phase: 'playing',
+    wave: 1,
+    playerName: DEFAULT_PLAYER_NAME,
+    waveBannerTimer: 0,
+    phase: initialPhase,
     gameOverReason: null,
     damageFlashTimer: 0,
     devourTimer: 0,
     devouringInvaderId: null,
     events: [],
   };
+}
+
+export function resetMatch(state: SceneState, rawPlayerName: string): void {
+  state.player = createInitialPlayerState();
+  state.camera = createInitialCameraState();
+  state.formation = createInvaderFormation(ARENA_CONFIG.initialLevel);
+  state.barriers = createBarriers();
+  state.projectiles.length = 0;
+  state.nextProjectileId = 1;
+  state.score = 0;
+  state.lives = ARENA_CONFIG.initialLives;
+  state.wave = 1;
+  state.playerName = sanitizePlayerName(rawPlayerName);
+  state.waveBannerTimer = 2.0;
+  state.phase = 'playing';
+  state.gameOverReason = null;
+  state.damageFlashTimer = 0;
+  state.devourTimer = 0;
+  state.devouringInvaderId = null;
+  state.events.length = 0;
 }
 
 function stepDevouring(state: SceneState, dt: number): void {
@@ -115,12 +146,16 @@ export function stepSceneState(
     state.damageFlashTimer = Math.max(0, state.damageFlashTimer - dt);
   }
 
-  if (state.phase === 'devouring') {
-    stepDevouring(state, dt);
+  if (state.waveBannerTimer > 0) {
+    state.waveBannerTimer = Math.max(0, state.waveBannerTimer - dt);
+  }
+
+  if (state.phase === 'home' || state.phase === 'gameover') {
     return dt;
   }
 
-  if (state.phase === 'gameover') {
+  if (state.phase === 'devouring') {
+    stepDevouring(state, dt);
     return dt;
   }
 
@@ -153,6 +188,10 @@ export function stepSceneState(
 
   updateProjectiles(state.projectiles, dt);
   resolveCollisions(state);
+
+  if (state.phase === 'playing' && isWaveCleared(state.formation)) {
+    advanceWave(state);
+  }
 
   return dt;
 }
