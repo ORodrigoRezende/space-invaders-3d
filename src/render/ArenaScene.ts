@@ -17,6 +17,11 @@ import {
 import { ARENA_CONFIG } from '../core/config';
 import { LIGHTING_CONFIG } from '../core/lightingConfig';
 import type { PostProcessSettings } from '../core/postProcessConfig';
+import {
+  DEFAULT_QUALITY_PRESET,
+  type QualityProfile,
+  getQualityProfile,
+} from '../core/qualityConfig';
 import type { SceneState } from '../core/sceneState';
 import { CockpitRig } from './CockpitRig';
 import type { AudioManager } from './AudioManager';
@@ -38,6 +43,13 @@ const TEXTURE_SLOTS = [
   'alphaMap',
 ] as const;
 
+export interface RenderMetrics {
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly geometries: number;
+  readonly textures: number;
+}
+
 export class ArenaScene {
   private readonly container: HTMLElement;
   private readonly scene: THREE.Scene;
@@ -58,9 +70,11 @@ export class ArenaScene {
   private readonly invaderMeshes: THREE.Group[];
   private readonly barrierMeshes: THREE.Group[];
   private readonly barrierMaterials: THREE.MeshStandardMaterial[];
+  private readonly barrierLastHps: number[];
   private readonly playerProjectileMeshes: THREE.Mesh[];
   private readonly enemyProjectileMeshes: THREE.Mesh[];
   private readonly vfxSystem: VfxSystem;
+  private currentQualityProfile: QualityProfile;
   private readonly tempLookTarget = new THREE.Vector3();
   private readonly listenerPos = new THREE.Vector3();
   private readonly listenerForward = new THREE.Vector3();
@@ -73,10 +87,12 @@ export class ArenaScene {
     initialState: SceneState,
     models: LoadedModels,
     textures: ProceduralTextures,
+    initialQuality: QualityProfile = getQualityProfile(DEFAULT_QUALITY_PRESET),
   ) {
     this.container = container;
     this.proceduralTextures = textures;
     this.sharedPrototypeGeometries = models.prototypeGeometries;
+    this.currentQualityProfile = initialQuality;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(LIGHTING_CONFIG.fogColor);
@@ -95,13 +111,13 @@ export class ArenaScene {
       antialias: true,
       powerPreference: 'default',
     });
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, this.currentQualityProfile.maxPixelRatio);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = LIGHTING_CONFIG.toneMappingExposure;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = this.currentQualityProfile.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
@@ -132,6 +148,7 @@ export class ArenaScene {
     const barrierResources = this.createBarrierMeshes(initialState, models.barrierPrototype);
     this.barrierMeshes = barrierResources.meshes;
     this.barrierMaterials = barrierResources.materials;
+    this.barrierLastHps = initialState.barriers.map((b) => b.hp);
     this.scene.add(barrierResources.group);
 
     const projectileResources = this.createProjectilePools();
@@ -145,6 +162,7 @@ export class ArenaScene {
     this.camera.add(this.cockpitRig.getGroup());
     this.scene.add(this.camera);
 
+    this.applyQualityPreset(this.currentQualityProfile);
     this.sync(initialState);
     window.addEventListener('resize', this.handleResize);
   }
@@ -613,6 +631,10 @@ export class ArenaScene {
     const barrierCount = Math.min(barriers.length, this.barrierMeshes.length);
     for (let i = 0; i < barrierCount; i++) {
       const b = barriers[i];
+      if (b.hp === this.barrierLastHps[i]) {
+        continue;
+      }
+      this.barrierLastHps[i] = b.hp;
       const mesh = this.barrierMeshes[i];
       const mat = this.barrierMaterials[i];
       mesh.visible = b.hp > 0;
@@ -686,6 +708,52 @@ export class ArenaScene {
     return this.postProcessing.getSettings();
   }
 
+  public applyQualityPreset(profile: QualityProfile): void {
+    if (this.disposed) {
+      return;
+    }
+    this.currentQualityProfile = profile;
+
+    const { width, height } = this.getViewportSize();
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
+    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(width, height);
+    this.postProcessing.setSize(width, height, pixelRatio);
+
+    this.vfxSystem.setDensityMultiplier(profile.particleDensity);
+    this.postProcessing.applySettings({
+      enabled: profile.postProcessingEnabled,
+      bloomEnabled: profile.bloomEnabled,
+      vignetteEnabled: profile.vignetteEnabled,
+      chromaticAberrationEnabled: profile.chromaticAberrationEnabled,
+    });
+
+    this.renderer.shadowMap.enabled = profile.shadowsEnabled;
+    this.orbitalEnvironment.setQualitySettings(
+      profile.shadowsEnabled,
+      profile.shadowMapSize,
+      profile.environmentIntensity,
+    );
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public getQualityProfile(): QualityProfile {
+    return this.currentQualityProfile;
+  }
+
+  public getPixelRatio(): number {
+    return this.renderer.getPixelRatio();
+  }
+
+  public getRenderMetrics(): RenderMetrics {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+    };
+  }
+
   public syncAudioListener(audioManager: AudioManager): void {
     if (this.disposed) {
       return;
@@ -726,7 +794,10 @@ export class ArenaScene {
       return;
     }
     const { width, height } = this.getViewportSize();
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      this.currentQualityProfile.maxPixelRatio,
+    );
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(pixelRatio);

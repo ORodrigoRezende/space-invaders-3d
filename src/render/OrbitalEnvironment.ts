@@ -255,6 +255,8 @@ export class OrbitalEnvironment {
   private readonly rootGroup: THREE.Group;
   private readonly planetMesh: THREE.Mesh;
   private readonly envRenderTarget: THREE.WebGLRenderTarget;
+  private sunLight!: THREE.DirectionalLight;
+  private currentShadowMapSize: number = LIGHTING_CONFIG.shadowMapSize;
   private disposed = false;
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
@@ -487,6 +489,7 @@ export class OrbitalEnvironment {
     sunLight.shadow.normalBias = LIGHTING_CONFIG.shadowNormalBias;
     sunLight.shadow.radius = LIGHTING_CONFIG.shadowRadius;
     sunLight.shadow.camera.updateProjectionMatrix();
+    this.sunLight = sunLight;
 
     const rimDirNorm = normalizeVec3(LIGHTING_CONFIG.rimDirection);
     const rimLight = new THREE.DirectionalLight(
@@ -509,6 +512,40 @@ export class OrbitalEnvironment {
     this.rootGroup.add(sunLight, sunLight.target, rimLight, hemisphere, ambient);
   }
 
+  public setQualitySettings(
+    shadowsEnabled: boolean,
+    shadowMapSize: number,
+    environmentIntensity: number,
+  ): void {
+    if (this.disposed) {
+      return;
+    }
+
+    const safeIntensity =
+      Number.isFinite(environmentIntensity) && environmentIntensity >= 0
+        ? environmentIntensity
+        : LIGHTING_CONFIG.environmentIntensity;
+    this.scene.environmentIntensity = safeIntensity;
+
+    const safeShadowSize =
+      Number.isFinite(shadowMapSize) && shadowMapSize >= 64
+        ? Math.floor(shadowMapSize)
+        : LIGHTING_CONFIG.shadowMapSize;
+
+    this.sunLight.castShadow = shadowsEnabled;
+    if (!shadowsEnabled || this.currentShadowMapSize !== safeShadowSize) {
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+    if (this.currentShadowMapSize !== safeShadowSize) {
+      this.sunLight.shadow.mapSize.set(safeShadowSize, safeShadowSize);
+      this.currentShadowMapSize = safeShadowSize;
+    }
+    this.sunLight.shadow.needsUpdate = true;
+  }
+
   public update(elapsedTime: number): void {
     if (this.disposed) {
       return;
@@ -524,6 +561,10 @@ export class OrbitalEnvironment {
 
     this.scene.environment = null;
     this.envRenderTarget.dispose();
+    if (this.sunLight?.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
 
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();

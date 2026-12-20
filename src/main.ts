@@ -2,6 +2,13 @@ import './style.css';
 import type { AudioMixerSettings } from './core/audioConfig';
 import { CAMERA_FEEL_CONFIG } from './core/cameraFeel';
 import { DEFAULT_POST_PROCESS_SETTINGS } from './core/postProcessConfig';
+import {
+  DEFAULT_QUALITY_PRESET,
+  QUALITY_STORAGE_KEY,
+  type QualityPresetId,
+  getQualityProfile,
+  parseQualityPreset,
+} from './core/qualityConfig';
 import { type GamePhase, createSceneState, resetMatch, stepSceneState } from './core/sceneState';
 import { ArenaScene } from './render/ArenaScene';
 import { AudioManager } from './render/AudioManager';
@@ -32,6 +39,12 @@ export interface SceneTelemetrySnapshot {
   readonly breachAlarmPlayCount: number;
   readonly ambiencePlaying: boolean;
   readonly postProcessEnabled: boolean;
+  readonly qualityPreset: QualityPresetId;
+  readonly pixelRatio: number;
+  readonly shadowsEnabled: boolean;
+  readonly particleDensity: number;
+  readonly drawCalls: number;
+  readonly triangles: number;
   readonly cameraTrauma: number;
   readonly cameraBankRoll: number;
   readonly cameraPosition: {
@@ -71,6 +84,25 @@ let scoreSavedForRun = false;
 let gameOverSoundPlayedForRun = false;
 let previousPhase: GamePhase = state.phase;
 let cleanedUp = false;
+
+function loadQualityPreset(): QualityPresetId {
+  try {
+    return parseQualityPreset(window.localStorage.getItem(QUALITY_STORAGE_KEY));
+  } catch {
+    return DEFAULT_QUALITY_PRESET;
+  }
+}
+
+function saveQualityPreset(preset: QualityPresetId): void {
+  try {
+    window.localStorage.setItem(QUALITY_STORAGE_KEY, preset);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+let currentQualityPreset: QualityPresetId = loadQualityPreset();
+let currentQualityProfile = getQualityProfile(currentQualityPreset);
 
 function dispatchEvents(): void {
   if (!arenaScene) {
@@ -181,14 +213,28 @@ const hudOverlay = new HudOverlay(
     },
     onTogglePostProcess() {
       if (!arenaScene) {
-        return DEFAULT_POST_PROCESS_SETTINGS.enabled;
+        return currentQualityProfile.postProcessingEnabled;
       }
       const nextEnabled = !arenaScene.getPostProcessSettings().enabled;
       return arenaScene.setPostProcessSettings({ enabled: nextEnabled }).enabled;
     },
+    onChangeQualityPreset(preset) {
+      const validPreset = parseQualityPreset(preset);
+      currentQualityPreset = validPreset;
+      currentQualityProfile = getQualityProfile(validPreset);
+      saveQualityPreset(validPreset);
+      arenaScene?.applyQualityPreset(currentQualityProfile);
+      return {
+        preset: validPreset,
+        postProcessEnabled:
+          arenaScene?.getPostProcessSettings().enabled ??
+          currentQualityProfile.postProcessingEnabled,
+      };
+    },
   },
   audioManager.getMixerSettings(),
-  DEFAULT_POST_PROCESS_SETTINGS.enabled,
+  currentQualityProfile.postProcessingEnabled,
+  currentQualityPreset,
 );
 
 hudOverlay.renderScores(scoreStorage.loadScores());
@@ -205,6 +251,14 @@ const telemetryDescriptor: PropertyDescriptor = {
         activeProjectileCount += 1;
       }
     }
+
+    const activeProfile = arenaScene?.getQualityProfile() ?? currentQualityProfile;
+    const renderMetrics = arenaScene?.getRenderMetrics() ?? {
+      drawCalls: 0,
+      triangles: 0,
+      geometries: 0,
+      textures: 0,
+    };
 
     return {
       fps: loop?.getFps() ?? 0,
@@ -227,6 +281,14 @@ const telemetryDescriptor: PropertyDescriptor = {
       ambiencePlaying: audioManager.isAmbiencePlaying(),
       postProcessEnabled:
         arenaScene?.getPostProcessSettings().enabled ?? DEFAULT_POST_PROCESS_SETTINGS.enabled,
+      qualityPreset: currentQualityPreset,
+      pixelRatio:
+        arenaScene?.getPixelRatio() ??
+        Math.min(window.devicePixelRatio || 1, activeProfile.maxPixelRatio),
+      shadowsEnabled: activeProfile.shadowsEnabled,
+      particleDensity: activeProfile.particleDensity,
+      drawCalls: renderMetrics.drawCalls,
+      triangles: renderMetrics.triangles,
       cameraTrauma: arenaScene?.getCameraTrauma() ?? 0,
       cameraBankRoll: arenaScene?.getCameraBankRoll() ?? 0,
       cameraPosition: {
@@ -266,7 +328,14 @@ async function startAssetLoading(): Promise<void> {
 
     loadedModels = models;
     proceduralTextures = new ProceduralTextures();
-    arenaScene = new ArenaScene(container, state, loadedModels, proceduralTextures);
+    arenaScene = new ArenaScene(
+      container,
+      state,
+      loadedModels,
+      proceduralTextures,
+      currentQualityProfile,
+    );
+    hudOverlay.setQualityPreset(currentQualityPreset);
     hudOverlay.setPostProcessEnabled(arenaScene.getPostProcessSettings().enabled);
     inputController = new InputController(arenaScene.getDomElement());
     inputController.setEnabled(false);

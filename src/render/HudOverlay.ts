@@ -1,4 +1,10 @@
 import type { AudioMixerSettings } from '../core/audioConfig';
+import {
+  DEFAULT_QUALITY_PRESET,
+  QUALITY_PRESET_ORDER,
+  QUALITY_PROFILES,
+  type QualityPresetId,
+} from '../core/qualityConfig';
 import type { GamePhase, SceneState } from '../core/sceneState';
 import {
   DEFAULT_PLAYER_NAME,
@@ -7,6 +13,11 @@ import {
   sanitizePlayerName,
 } from '../core/scoreboard';
 
+export interface QualityChangeResult {
+  readonly preset: QualityPresetId;
+  readonly postProcessEnabled: boolean;
+}
+
 export interface HudCallbacks {
   onStartMatch: (playerName: string) => void;
   onRestartMatch: () => void;
@@ -14,6 +25,7 @@ export interface HudCallbacks {
   onToggleMute: () => boolean;
   onChangeAudioMixer: (partial: Partial<AudioMixerSettings>) => AudioMixerSettings;
   onTogglePostProcess: () => boolean;
+  onChangeQualityPreset: (preset: QualityPresetId) => QualityChangeResult;
 }
 
 export class HudOverlay {
@@ -42,6 +54,11 @@ export class HudOverlay {
   private readonly musicValueEl: HTMLSpanElement;
   private readonly postFxButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
+  private readonly qualityButtons = new Map<QualityPresetId, HTMLButtonElement>();
+  private readonly qualityButtonHandlers: Array<{
+    button: HTMLButtonElement;
+    handler: () => void;
+  }> = [];
   private audioPanelOpen = false;
   private readonly gameplayHud: HTMLDivElement;
   private readonly livesEl: HTMLSpanElement;
@@ -75,6 +92,7 @@ export class HudOverlay {
     callbacks: HudCallbacks,
     initialAudioSettings: AudioMixerSettings,
     initialPostProcessEnabled = true,
+    initialQualityPreset: QualityPresetId = DEFAULT_QUALITY_PRESET,
   ) {
     this.parent = parent;
     this.callbacks = callbacks;
@@ -189,6 +207,42 @@ export class HudOverlay {
 
     this.audioMixerPanel.append(mixerTitle, masterRow.row, sfxRow.row, musicRow.row);
 
+    const qualitySelector = document.createElement('div');
+    qualitySelector.className = 'quality-selector';
+    qualitySelector.setAttribute('role', 'group');
+    qualitySelector.setAttribute('aria-label', 'Qualidade gráfica');
+
+    const qualityLabel = document.createElement('span');
+    qualityLabel.className = 'quality-label';
+    qualityLabel.textContent = 'Qualidade';
+
+    const qualityOptions = document.createElement('div');
+    qualityOptions.className = 'quality-options';
+
+    for (const presetId of QUALITY_PRESET_ORDER) {
+      const profile = QUALITY_PROFILES[presetId];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'quality-pill';
+      btn.textContent = profile.label;
+      btn.dataset.qualityPreset = presetId;
+      btn.title = `Qualidade ${profile.label}`;
+      this.qualityButtons.set(presetId, btn);
+
+      const handler = (): void => {
+        const result = this.callbacks.onChangeQualityPreset(presetId);
+        this.setQualityPreset(result.preset);
+        this.setPostProcessEnabled(result.postProcessEnabled);
+        btn.blur();
+      };
+      btn.addEventListener('click', handler);
+      this.qualityButtonHandlers.push({ button: btn, handler });
+      qualityOptions.append(btn);
+    }
+
+    qualitySelector.append(qualityLabel, qualityOptions);
+    this.setQualityPreset(initialQualityPreset);
+
     const quickRow = document.createElement('div');
     quickRow.className = 'quick-controls-row';
 
@@ -213,7 +267,7 @@ export class HudOverlay {
     this.syncAudioMixer(initialAudioSettings);
 
     quickRow.append(this.audioMixerButton, this.postFxButton, this.muteButton);
-    this.quickControlsEl.append(this.audioMixerPanel, quickRow);
+    this.quickControlsEl.append(this.audioMixerPanel, qualitySelector, quickRow);
 
     // Gameplay HUD
     this.gameplayHud = document.createElement('div');
@@ -385,6 +439,17 @@ export class HudOverlay {
       return;
     }
     this.updatePostFxLabel(enabled);
+  }
+
+  public setQualityPreset(preset: QualityPresetId): void {
+    if (this.disposed) {
+      return;
+    }
+    for (const [id, btn] of this.qualityButtons) {
+      const active = id === preset;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
   }
 
   private readonly handleAudioMixerToggleClick = (): void => {
@@ -603,6 +668,11 @@ export class HudOverlay {
     this.postFxButton.removeEventListener('click', this.handlePostFxClick);
     this.muteButton.removeEventListener('click', this.handleMuteClick);
     this.loadingRetryBtn.removeEventListener('click', this.handleRetryClick);
+    for (const { button, handler } of this.qualityButtonHandlers) {
+      button.removeEventListener('click', handler);
+    }
+    this.qualityButtonHandlers.length = 0;
+    this.qualityButtons.clear();
     this.pendingRetryHandler = null;
     window.removeEventListener('keydown', this.handleGlobalKeyDown);
 

@@ -328,6 +328,55 @@ canvas {
   color: #94a3b8;
 }
 
+.quality-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(9, 14, 30, 0.86);
+  pointer-events: auto;
+}
+
+.quality-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.quality-options {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.quality-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.quality-pill:hover {
+  color: #38f8ff;
+  border-color: rgba(56, 248, 255, 0.4);
+}
+
+.quality-pill.is-active {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: #38f8ff;
+  color: #38f8ff;
+  box-shadow: 0 0 10px rgba(56, 248, 255, 0.25);
+}
+
 .loading-screen {
   position: fixed;
   inset: 0;

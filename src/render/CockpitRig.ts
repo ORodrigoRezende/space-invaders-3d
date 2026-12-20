@@ -5,7 +5,7 @@ import {
   computeWeaponChargeRatio,
 } from '../core/cameraFeel';
 import { ARENA_CONFIG } from '../core/config';
-import { getAimDirection } from '../core/player';
+import { type Vec3, getAimDirectionInto } from '../core/player';
 import type { SceneState } from '../core/sceneState';
 import type { ProceduralTextures } from './ProceduralTextures';
 
@@ -98,7 +98,7 @@ export class CockpitRig {
   private readonly reticleGroup: THREE.Group;
 
   private readonly trimMaterial: THREE.MeshStandardMaterial;
-  private readonly canopyMaterial: THREE.MeshPhysicalMaterial;
+  private readonly canopyMaterial: THREE.MeshStandardMaterial;
   private readonly canopyEdgeTexture: THREE.DataTexture;
 
   private readonly hullPipMaterials: THREE.MeshStandardMaterial[] = [];
@@ -130,6 +130,7 @@ export class CockpitRig {
   private readonly scratchTargetWorld = new THREE.Vector3();
   private readonly scratchShakenCamPos = new THREE.Vector3();
   private readonly scratchToTarget = new THREE.Vector3();
+  private readonly scratchAimDir: Vec3 = { x: 0, y: 0, z: -1 };
 
   private shudderTime = 0;
   private disposed = false;
@@ -212,19 +213,17 @@ export class CockpitRig {
     const canopyGeo = createCurvedCanopyGeometry();
     this.ownedGeometries.push(canopyGeo);
 
-    this.canopyMaterial = new THREE.MeshPhysicalMaterial({
+    this.canopyMaterial = new THREE.MeshStandardMaterial({
       color: 0x99d9ff,
       map: this.canopyEdgeTexture,
       emissive: 0xff2a4d,
       emissiveMap: this.canopyEdgeTexture,
       emissiveIntensity: 0,
-      roughness: 0.08,
-      metalness: 0.08,
-      clearcoat: 0.75,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.6,
+      roughness: 0.06,
+      metalness: 0.14,
+      envMapIntensity: 1.75,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.22,
       depthWrite: false,
     });
     this.ownedMaterials.push(this.canopyMaterial);
@@ -557,7 +556,7 @@ export class CockpitRig {
 
     // 5. 2B Aim & Crosshair Integrity: counter-rotate & compensate positional shake
     // so the holographic reticle always aligns with getAimDirection(player.yaw, player.pitch).
-    const trueAim = getAimDirection(state.camera.yaw, state.camera.pitch);
+    const trueAim = getAimDirectionInto(state.camera.yaw, state.camera.pitch, this.scratchAimDir);
     const convergenceDist = ARENA_CONFIG.projectileAimConvergenceDistance;
 
     this.scratchTargetWorld.set(
