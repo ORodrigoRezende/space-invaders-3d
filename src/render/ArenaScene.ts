@@ -4,6 +4,7 @@ import type { SceneState } from '../core/sceneState';
 
 const BG_COLOR = 0x03050c;
 const FOG_DENSITY = 0.013;
+const PROJECTILE_POOL_SIZE = 8;
 
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -16,6 +17,8 @@ export class ArenaScene {
   private readonly starColorAttr: THREE.BufferAttribute;
   private readonly scrollingGridGroup: THREE.Group;
   private readonly cockpitGroup: THREE.Group;
+  private readonly projectileMeshes: THREE.Mesh[];
+  private readonly tempLookTarget = new THREE.Vector3();
   private disposed = false;
 
   constructor(container: HTMLElement, initialState: SceneState) {
@@ -53,6 +56,10 @@ export class ArenaScene {
 
     this.scrollingGridGroup = this.createArenaCorridor();
     this.scene.add(this.scrollingGridGroup);
+
+    const projectileResources = this.createProjectilePool();
+    this.projectileMeshes = projectileResources.meshes;
+    this.scene.add(projectileResources.group);
 
     this.cockpitGroup = this.createCockpitFrame();
     this.camera.add(this.cockpitGroup);
@@ -268,7 +275,68 @@ export class ArenaScene {
 
     group.add(leftStrut, rightStrut, leftTrim, rightTrim);
 
+    // Minimalist cyan crosshair aligned with camera forward axis (-Z).
+    const crosshairGroup = new THREE.Group();
+    crosshairGroup.name = 'fps-crosshair';
+    crosshairGroup.position.set(0, 0, -1.1);
+
+    const crosshairMat = new THREE.MeshBasicMaterial({
+      color: 0x38f8ff,
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const tickGeoH = new THREE.BoxGeometry(0.022, 0.0035, 0.002);
+    const tickGeoV = new THREE.BoxGeometry(0.0035, 0.022, 0.002);
+    const centerDotGeo = new THREE.BoxGeometry(0.0055, 0.0055, 0.002);
+
+    const leftTick = new THREE.Mesh(tickGeoH, crosshairMat);
+    leftTick.position.set(-0.024, 0, 0);
+    leftTick.renderOrder = 10;
+
+    const rightTick = new THREE.Mesh(tickGeoH, crosshairMat);
+    rightTick.position.set(0.024, 0, 0);
+    rightTick.renderOrder = 10;
+
+    const topTick = new THREE.Mesh(tickGeoV, crosshairMat);
+    topTick.position.set(0, 0.024, 0);
+    topTick.renderOrder = 10;
+
+    const bottomTick = new THREE.Mesh(tickGeoV, crosshairMat);
+    bottomTick.position.set(0, -0.024, 0);
+    bottomTick.renderOrder = 10;
+
+    const centerDot = new THREE.Mesh(centerDotGeo, crosshairMat);
+    centerDot.renderOrder = 10;
+
+    crosshairGroup.add(leftTick, rightTick, topTick, bottomTick, centerDot);
+    group.add(crosshairGroup);
+
     return group;
+  }
+
+  private createProjectilePool(): { group: THREE.Group; meshes: THREE.Mesh[] } {
+    const group = new THREE.Group();
+    group.name = 'projectile-pool';
+
+    const geometry = new THREE.CapsuleGeometry(0.11, 0.9, 6, 8);
+    geometry.rotateX(Math.PI / 2);
+
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x38f8ff,
+    });
+
+    const meshes: THREE.Mesh[] = [];
+    for (let i = 0; i < PROJECTILE_POOL_SIZE; i++) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.visible = false;
+      mesh.name = `player-projectile-${i}`;
+      meshes.push(mesh);
+      group.add(mesh);
+    }
+
+    return { group, meshes };
   }
 
   public sync(state: Readonly<SceneState>): void {
@@ -308,6 +376,30 @@ export class ArenaScene {
     this.starColorAttr.needsUpdate = true;
 
     this.scrollingGridGroup.position.z = state.gridScrollOffset;
+
+    const projectiles = state.projectiles;
+    let poolIndex = 0;
+    for (let i = 0; i < projectiles.length && poolIndex < this.projectileMeshes.length; i++) {
+      const projectile = projectiles[i];
+      if (!projectile.active) {
+        continue;
+      }
+
+      const mesh = this.projectileMeshes[poolIndex];
+      mesh.position.set(projectile.x, projectile.y, projectile.z);
+      this.tempLookTarget.set(
+        projectile.x + projectile.vx,
+        projectile.y + projectile.vy,
+        projectile.z + projectile.vz,
+      );
+      mesh.lookAt(this.tempLookTarget);
+      mesh.visible = true;
+      poolIndex += 1;
+    }
+
+    for (let i = poolIndex; i < this.projectileMeshes.length; i++) {
+      this.projectileMeshes[i].visible = false;
+    }
   }
 
   public render(): void {

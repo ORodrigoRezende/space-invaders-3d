@@ -2,12 +2,17 @@ import './style.css';
 import { createSceneState, stepSceneState } from './core/sceneState';
 import { ArenaScene } from './render/ArenaScene';
 import { GameLoop } from './render/GameLoop';
+import { InputController } from './render/InputController';
 
 export interface SceneTelemetrySnapshot {
   readonly fps: number;
   readonly elapsedTime: number;
   readonly starCount: number;
   readonly gridScrollOffset: number;
+  readonly playerX: number;
+  readonly cameraYaw: number;
+  readonly cameraPitch: number;
+  readonly activeProjectileCount: number;
   readonly cameraPosition: {
     readonly x: number;
     readonly y: number;
@@ -28,10 +33,11 @@ if (!container) {
 
 const state = createSceneState();
 const arenaScene = new ArenaScene(container, state);
+const inputController = new InputController(arenaScene.getDomElement());
 
 const loop = new GameLoop({
   onUpdate(rawDeltaSeconds) {
-    stepSceneState(state, rawDeltaSeconds);
+    stepSceneState(state, rawDeltaSeconds, inputController.sampleInput());
     arenaScene.sync(state);
   },
   onRender() {
@@ -43,11 +49,22 @@ const telemetryDescriptor: PropertyDescriptor = {
   configurable: true,
   enumerable: false,
   get(): SceneTelemetrySnapshot {
+    let activeProjectileCount = 0;
+    for (let i = 0; i < state.projectiles.length; i++) {
+      if (state.projectiles[i].active) {
+        activeProjectileCount += 1;
+      }
+    }
+
     return {
       fps: loop.getFps(),
       elapsedTime: state.elapsedTime,
       starCount: state.stars.length,
       gridScrollOffset: state.gridScrollOffset,
+      playerX: state.player.x,
+      cameraYaw: state.camera.yaw,
+      cameraPitch: state.camera.pitch,
+      activeProjectileCount,
       cameraPosition: {
         x: state.camera.position.x,
         y: state.camera.position.y,
@@ -68,6 +85,7 @@ function cleanup(): void {
   }
   cleanedUp = true;
   loop.stop();
+  inputController.dispose();
   arenaScene.dispose();
   window.removeEventListener('beforeunload', cleanup);
   delete (window as { __SPACE_INVADERS_TELEMETRY__?: SceneTelemetrySnapshot })
