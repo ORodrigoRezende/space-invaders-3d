@@ -18,25 +18,25 @@ export const ASSET_MANIFEST: readonly AssetManifestEntry[] = [
     key: 'invader_commander',
     url: '/assets/models/invader_commander.glb',
     label: 'Cruzador Comandante',
-    byteWeight: 27592,
+    byteWeight: 33116,
   },
   {
     key: 'invader_heavy',
     url: '/assets/models/invader_heavy.glb',
     label: 'Cruzador Pesado',
-    byteWeight: 24148,
+    byteWeight: 29904,
   },
   {
     key: 'invader_striker',
     url: '/assets/models/invader_striker.glb',
     label: 'Corveta Atacante',
-    byteWeight: 19684,
+    byteWeight: 24796,
   },
   {
     key: 'invader_scout',
     url: '/assets/models/invader_scout.glb',
     label: 'Interceptador Batedor',
-    byteWeight: 15508,
+    byteWeight: 18644,
   },
   {
     key: 'barrier_asteroid',
@@ -48,7 +48,7 @@ export const ASSET_MANIFEST: readonly AssetManifestEntry[] = [
     key: 'cockpit_frame',
     url: '/assets/models/cockpit_frame.glb',
     label: 'Cabine Tática',
-    byteWeight: 17400,
+    byteWeight: 385340,
   },
 ] as const;
 

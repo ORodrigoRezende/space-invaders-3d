@@ -176,6 +176,16 @@ export function updateInvaderFormation(formation: InvaderFormation, dt: number):
   }
 }
 
+export interface InvaderShotSink {
+  push(event: {
+    type: 'invader_shot';
+    x: number;
+    y: number;
+    z: number;
+    row: number;
+  }): void;
+}
+
 export function updateInvaderFiring(
   formation: InvaderFormation,
   projectiles: Projectile[],
@@ -183,6 +193,7 @@ export function updateInvaderFiring(
   dt: number,
   targetY: number,
   rng: RngFn = Math.random,
+  outEvents?: InvaderShotSink,
 ): number {
   if (!Number.isFinite(dt) || dt <= 0) {
     return nextId;
@@ -213,19 +224,30 @@ export function updateInvaderFiring(
       const length = Math.hypot(dy, dz);
       const safeLength = length > 0 ? length : 1;
       const speed = ARENA_CONFIG.enemyProjectileSpeed;
+      const spawnZ = inv.z + inv.radius * 0.6;
 
       projectiles.push({
         id: currentNextId++,
         owner: 'enemy',
         x: inv.x,
         y: inv.y,
-        z: inv.z + inv.radius * 0.6,
+        z: spawnZ,
         vx: 0,
         vy: (dy / safeLength) * speed,
         vz: (dz / safeLength) * speed,
         radius: ARENA_CONFIG.enemyProjectileRadius,
         active: true,
       });
+
+      if (outEvents) {
+        outEvents.push({
+          type: 'invader_shot',
+          x: inv.x,
+          y: inv.y,
+          z: spawnZ,
+          row: inv.row,
+        });
+      }
 
       inv.fireCooldown = ARENA_CONFIG.invaderFireCooldownSeconds;
       activeEnemyShots += 1;

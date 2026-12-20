@@ -259,22 +259,25 @@ export class ProceduralTextures {
     for (let y = 0; y < size; y++) {
       const v = y / size;
       for (let x = 0; x < size; x++) {
-        const u = x / size;
         const idx = y * size + x;
 
-        // Tactical carbon-weave & micro anti-glare stipple
-        const weave = ((Math.floor(u * 32) + Math.floor(v * 32)) % 2 === 0 ? 0.08 : -0.08);
-        const stipple = hash2D(x, y, size, 14.1) * 0.1;
-        const panelSeam = fract(u * 2) > 0.96 || fract(v * 2) > 0.96 ? 0.25 : 0;
+        // Fine satin brushed aerospace composite micro-grain & subtle machined seams
+        const microGrain = (hash2D(x, y, size, 17.3) - 0.5) * 0.055;
+        const brushStreak =
+          (hash2D(Math.floor(x / 4), y, size, 31.7) - 0.5) * 0.032 +
+          Math.sin(v * Math.PI * 12) * 0.006;
+        const seamDistV = Math.min(Math.abs(fract(v * 2) - 0.5), 0.5);
+        const seamGroove = seamDistV < 0.012 ? (0.012 - seamDistV) / 0.012 : 0;
+        const seamRelief = seamGroove * seamGroove * 0.14;
 
-        height[idx] = 0.5 + weave + stipple - panelSeam;
-        rough[idx] = 0.52 + stipple * 1.4 + panelSeam * 0.25;
+        height[idx] = 0.5 + microGrain + brushStreak - seamRelief;
+        rough[idx] = Math.max(0.45, Math.min(0.76, 0.56 + microGrain * 1.6 + brushStreak * 0.8 + seamRelief * 0.6));
       }
     }
 
     return {
-      normal: createDataTexture(heightToNormalData(height, size, 1.5), size, THREE.NoColorSpace, 3),
-      roughness: createDataTexture(grayscaleToRgba(rough, size), size, THREE.NoColorSpace, 3),
+      normal: createDataTexture(heightToNormalData(height, size, 0.95), size, THREE.NoColorSpace, 2),
+      roughness: createDataTexture(grayscaleToRgba(rough, size), size, THREE.NoColorSpace, 2),
     };
   }
 
