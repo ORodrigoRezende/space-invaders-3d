@@ -20,6 +20,7 @@ export class ArenaScene {
   private readonly starColorAttr: THREE.BufferAttribute;
   private readonly scrollingGridGroup: THREE.Group;
   private readonly cockpitGroup: THREE.Group;
+  private readonly cockpitTrimMaterial: THREE.MeshBasicMaterial;
   private readonly invaderMeshes: THREE.Group[];
   private readonly playerProjectileMeshes: THREE.Mesh[];
   private readonly enemyProjectileMeshes: THREE.Mesh[];
@@ -71,7 +72,9 @@ export class ArenaScene {
     this.enemyProjectileMeshes = projectileResources.enemyMeshes;
     this.scene.add(projectileResources.group);
 
-    this.cockpitGroup = this.createCockpitFrame();
+    const cockpitResources = this.createCockpitFrame();
+    this.cockpitGroup = cockpitResources.group;
+    this.cockpitTrimMaterial = cockpitResources.trimMaterial;
     this.camera.add(this.cockpitGroup);
     this.scene.add(this.camera);
 
@@ -235,7 +238,10 @@ export class ArenaScene {
     return scrollingGroup;
   }
 
-  private createCockpitFrame(): THREE.Group {
+  private createCockpitFrame(): {
+    group: THREE.Group;
+    trimMaterial: THREE.MeshBasicMaterial;
+  } {
     const group = new THREE.Group();
     group.name = 'fps-cockpit-frame';
 
@@ -323,7 +329,7 @@ export class ArenaScene {
     crosshairGroup.add(leftTick, rightTick, topTick, bottomTick, centerDot);
     group.add(crosshairGroup);
 
-    return group;
+    return { group, trimMaterial: trimMat };
   }
 
   private createInvaderMeshes(initialState: SceneState): {
@@ -463,11 +469,26 @@ export class ArenaScene {
     for (let i = 0; i < invCount; i++) {
       const inv = invaders[i];
       const mesh = this.invaderMeshes[i];
-      mesh.visible = inv.alive;
+      const isDevouring = state.phase === 'devouring' && state.devouringInvaderId === inv.id;
+      mesh.visible = inv.alive || isDevouring;
       if (inv.alive) {
-        const bob = Math.sin(state.elapsedTime * 2.8 + inv.col * 0.55 + inv.row * 0.8) * 0.12;
-        mesh.position.set(inv.x, inv.y + bob, inv.z);
+        if (isDevouring) {
+          const progress = 1 - Math.max(0, state.devourTimer / ARENA_CONFIG.devourDuration);
+          const scale = 1 + progress * 2.8;
+          mesh.scale.set(scale, scale, scale);
+          mesh.position.set(inv.x, inv.y, inv.z);
+        } else {
+          mesh.scale.set(1, 1, 1);
+          const bob = Math.sin(state.elapsedTime * 2.8 + inv.col * 0.55 + inv.row * 0.8) * 0.12;
+          mesh.position.set(inv.x, inv.y + bob, inv.z);
+        }
       }
+    }
+
+    if (state.damageFlashTimer > 0) {
+      this.cockpitTrimMaterial.color.setHex(0xff3b5c);
+    } else {
+      this.cockpitTrimMaterial.color.setHex(0x38bdf8);
     }
 
     const projectiles = state.projectiles;

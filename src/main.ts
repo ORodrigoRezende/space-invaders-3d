@@ -13,6 +13,9 @@ export interface SceneTelemetrySnapshot {
   readonly cameraYaw: number;
   readonly cameraPitch: number;
   readonly activeProjectileCount: number;
+  readonly score: number;
+  readonly lives: number;
+  readonly phase: string;
   readonly cameraPosition: {
     readonly x: number;
     readonly y: number;
@@ -65,6 +68,9 @@ const telemetryDescriptor: PropertyDescriptor = {
       cameraYaw: state.camera.yaw,
       cameraPitch: state.camera.pitch,
       activeProjectileCount,
+      score: state.score,
+      lives: state.lives,
+      phase: state.phase,
       cameraPosition: {
         x: state.camera.position.x,
         y: state.camera.position.y,

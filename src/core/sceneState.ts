@@ -1,4 +1,5 @@
 import { type FirstPersonCameraState, createInitialCameraState } from './camera';
+import { type GameEvent, resolveCollisions } from './collisions';
 import { ARENA_CONFIG } from './config';
 import {
   type InvaderFormation,
@@ -17,6 +18,9 @@ import { type Projectile, trySpawnPlayerProjectile, updateProjectiles } from './
 import { type RngFn, type Star, createStarfield, updateStarfield } from './starfield';
 import { clampDeltaTime } from './time';
 
+export type GamePhase = 'playing' | 'devouring' | 'gameover';
+export type GameOverReason = 'lives' | 'devoured' | null;
+
 export interface SceneState {
   stars: Star[];
   camera: FirstPersonCameraState;
@@ -26,6 +30,14 @@ export interface SceneState {
   nextProjectileId: number;
   elapsedTime: number;
   gridScrollOffset: number;
+  score: number;
+  lives: number;
+  phase: GamePhase;
+  gameOverReason: GameOverReason;
+  damageFlashTimer: number;
+  devourTimer: number;
+  devouringInvaderId: number | null;
+  events: GameEvent[];
 }
 
 export function createSceneState(rng: RngFn = Math.random): SceneState {
@@ -38,7 +50,44 @@ export function createSceneState(rng: RngFn = Math.random): SceneState {
     nextProjectileId: 1,
     elapsedTime: 0,
     gridScrollOffset: 0,
+    score: 0,
+    lives: ARENA_CONFIG.initialLives,
+    phase: 'playing',
+    gameOverReason: null,
+    damageFlashTimer: 0,
+    devourTimer: 0,
+    devouringInvaderId: null,
+    events: [],
   };
+}
+
+function stepDevouring(state: SceneState, dt: number): void {
+  state.devourTimer = Math.max(0, state.devourTimer - dt);
+
+  if (state.devouringInvaderId !== null) {
+    const invaders = state.formation.invaders;
+    for (let i = 0; i < invaders.length; i++) {
+      const inv = invaders[i];
+      if (inv.id === state.devouringInvaderId) {
+        const blend = Math.min(1, dt * 6.5);
+        inv.x += (state.player.x - inv.x) * blend;
+        inv.y += (state.player.y - inv.y) * blend;
+        inv.z += (state.player.z - 0.8 - inv.z) * blend;
+        break;
+      }
+    }
+  }
+
+  if (state.devourTimer <= 0) {
+    state.phase = 'gameover';
+    state.gameOverReason = 'devoured';
+    state.events.push({
+      type: 'game_over',
+      x: state.player.x,
+      y: state.player.y,
+      z: state.player.z,
+    });
+  }
 }
 
 export function stepSceneState(
@@ -52,11 +101,25 @@ export function stepSceneState(
     return 0;
   }
 
+  state.events.length = 0;
   state.elapsedTime += dt;
   updateStarfield(state.stars, dt, rng);
   state.gridScrollOffset =
     (state.gridScrollOffset + ARENA_CONFIG.gridScrollSpeed * dt) %
     ARENA_CONFIG.gridCellSpacing;
+
+  if (state.damageFlashTimer > 0) {
+    state.damageFlashTimer = Math.max(0, state.damageFlashTimer - dt);
+  }
+
+  if (state.phase === 'devouring') {
+    stepDevouring(state, dt);
+    return dt;
+  }
+
+  if (state.phase === 'gameover') {
+    return dt;
+  }
 
   updatePlayerState(state.player, input, dt);
 
@@ -86,6 +149,7 @@ export function stepSceneState(
   }
 
   updateProjectiles(state.projectiles, dt);
+  resolveCollisions(state);
 
   return dt;
 }
