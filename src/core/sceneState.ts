@@ -184,6 +184,14 @@ export function stepSceneState(
       state.nextProjectileId,
     );
     state.nextProjectileId = result.nextId;
+    if (result.spawned) {
+      state.events.push({
+        type: 'player_shot',
+        x: state.player.x,
+        y: state.player.y,
+        z: state.player.z,
+      });
+    }
   }
 
   updateProjectiles(state.projectiles, dt);

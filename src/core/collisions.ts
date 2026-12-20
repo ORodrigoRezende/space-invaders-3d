@@ -4,6 +4,7 @@ import { type Invader, killInvader } from './invaders';
 import type { SceneState } from './sceneState';
 
 export type GameEventType =
+  | 'player_shot'
   | 'invader_destroyed'
   | 'player_hit'
   | 'projectile_clash'

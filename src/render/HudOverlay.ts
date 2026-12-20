@@ -10,6 +10,7 @@ export interface HudCallbacks {
   onStartMatch: (playerName: string) => void;
   onRestartMatch: () => void;
   onReturnHome: () => void;
+  onToggleMute: () => boolean;
 }
 
 export class HudOverlay {
@@ -17,6 +18,8 @@ export class HudOverlay {
   private readonly root: HTMLDivElement;
   private readonly callbacks: HudCallbacks;
 
+  private readonly damageFlashEl: HTMLDivElement;
+  private readonly muteButton: HTMLButtonElement;
   private readonly gameplayHud: HTMLDivElement;
   private readonly livesEl: HTMLSpanElement;
   private readonly scoreEl: HTMLSpanElement;
@@ -41,14 +44,23 @@ export class HudOverlay {
   private lastWave = -1;
   private lastBannerVisible = false;
   private lastReason: string | null = null;
+  private lastFlashOpacity = -1;
   private disposed = false;
 
-  constructor(parent: HTMLElement, callbacks: HudCallbacks) {
+  constructor(parent: HTMLElement, callbacks: HudCallbacks, initialMuted = false) {
     this.parent = parent;
     this.callbacks = callbacks;
 
     this.root = document.createElement('div');
     this.root.className = 'ui-root';
+
+    this.damageFlashEl = document.createElement('div');
+    this.damageFlashEl.className = 'damage-flash';
+
+    this.muteButton = document.createElement('button');
+    this.muteButton.type = 'button';
+    this.muteButton.className = 'mute-btn';
+    this.updateMuteLabel(initialMuted);
 
     // Gameplay HUD
     this.gameplayHud = document.createElement('div');
@@ -162,10 +174,12 @@ export class HudOverlay {
     this.gameOverScreen.append(overCard);
 
     this.root.append(
+      this.damageFlashEl,
       this.gameplayHud,
       this.waveBannerEl,
       this.homeScreen,
       this.gameOverScreen,
+      this.muteButton,
     );
     this.parent.append(this.root);
 
@@ -173,7 +187,28 @@ export class HudOverlay {
     this.nameInput.addEventListener('keydown', this.handleInputKeyDown);
     this.restartButton.addEventListener('click', this.handleRestartClick);
     this.homeButton.addEventListener('click', this.handleHomeClick);
+    this.muteButton.addEventListener('click', this.handleMuteClick);
+    window.addEventListener('keydown', this.handleGlobalKeyDown);
   }
+
+  private updateMuteLabel(muted: boolean): void {
+    this.muteButton.textContent = muted ? '🔇 Mudo' : '🔊 Som';
+    this.muteButton.setAttribute('aria-pressed', muted ? 'true' : 'false');
+  }
+
+  private readonly handleMuteClick = (): void => {
+    this.updateMuteLabel(this.callbacks.onToggleMute());
+  };
+
+  private readonly handleGlobalKeyDown = (event: KeyboardEvent): void => {
+    if (this.disposed || event.repeat || event.key.toLowerCase() !== 'm') {
+      return;
+    }
+    if (document.activeElement === this.nameInput) {
+      return;
+    }
+    this.updateMuteLabel(this.callbacks.onToggleMute());
+  };
 
   private readonly handleStartClick = (): void => {
     this.callbacks.onStartMatch(sanitizePlayerName(this.nameInput.value));
@@ -266,6 +301,13 @@ export class HudOverlay {
     } else if (state.phase !== 'gameover') {
       this.lastReason = null;
     }
+
+    const flashOpacity =
+      state.damageFlashTimer > 0 ? Math.min(0.5, 0.5 * (state.damageFlashTimer / 0.8)) : 0;
+    if (Math.abs(flashOpacity - this.lastFlashOpacity) > 0.005) {
+      this.lastFlashOpacity = flashOpacity;
+      this.damageFlashEl.style.opacity = flashOpacity.toFixed(3);
+    }
   }
 
   public dispose(): void {
@@ -278,6 +320,8 @@ export class HudOverlay {
     this.nameInput.removeEventListener('keydown', this.handleInputKeyDown);
     this.restartButton.removeEventListener('click', this.handleRestartClick);
     this.homeButton.removeEventListener('click', this.handleHomeClick);
+    this.muteButton.removeEventListener('click', this.handleMuteClick);
+    window.removeEventListener('keydown', this.handleGlobalKeyDown);
 
     if (this.root.parentElement === this.parent) {
       this.parent.removeChild(this.root);

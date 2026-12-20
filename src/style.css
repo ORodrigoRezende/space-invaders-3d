@@ -224,3 +224,34 @@ canvas {
   font-size: 15px;
   color: #38f8ff;
 }
+
+.damage-flash {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle, rgba(255, 59, 92, 0.35) 0%, rgba(220, 38, 38, 0.85) 100%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.mute-btn {
+  position: fixed;
+  bottom: 16px;
+  right: 20px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(9, 14, 30, 0.82);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 20;
+}
+
+.mute-btn:hover {
+  border-color: #38f8ff;
+  color: #38f8ff;
+}
