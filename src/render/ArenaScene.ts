@@ -1,0 +1,377 @@
+import * as THREE from 'three';
+import { ARENA_CONFIG } from '../core/config';
+import type { SceneState } from '../core/sceneState';
+
+const BG_COLOR = 0x03050c;
+const FOG_DENSITY = 0.013;
+
+export class ArenaScene {
+  private readonly container: HTMLElement;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly starPositions: Float32Array;
+  private readonly starColors: Float32Array;
+  private readonly starPositionAttr: THREE.BufferAttribute;
+  private readonly starColorAttr: THREE.BufferAttribute;
+  private readonly scrollingGridGroup: THREE.Group;
+  private readonly cockpitGroup: THREE.Group;
+  private disposed = false;
+
+  constructor(container: HTMLElement, initialState: SceneState) {
+    this.container = container;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(BG_COLOR);
+    this.scene.fog = new THREE.FogExp2(BG_COLOR, FOG_DENSITY);
+
+    const { width, height } = this.getViewportSize();
+    this.camera = new THREE.PerspectiveCamera(
+      initialState.camera.fov,
+      width / height,
+      ARENA_CONFIG.cameraNear,
+      ARENA_CONFIG.cameraFar,
+    );
+    this.camera.rotation.order = 'YXZ';
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'default',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(width, height);
+    this.container.appendChild(this.renderer.domElement);
+
+    this.setupLights();
+
+    const starResources = this.createStarfieldPoints(initialState);
+    this.starPositions = starResources.positions;
+    this.starColors = starResources.colors;
+    this.starPositionAttr = starResources.positionAttr;
+    this.starColorAttr = starResources.colorAttr;
+    this.scene.add(starResources.points);
+
+    this.scrollingGridGroup = this.createArenaCorridor();
+    this.scene.add(this.scrollingGridGroup);
+
+    this.cockpitGroup = this.createCockpitFrame();
+    this.camera.add(this.cockpitGroup);
+    this.scene.add(this.camera);
+
+    this.sync(initialState);
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  private getViewportSize(): { width: number; height: number } {
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    return { width, height };
+  }
+
+  private setupLights(): void {
+    const ambient = new THREE.AmbientLight(0x4b5d8a, 0.9);
+    const hemisphere = new THREE.HemisphereLight(0x7aa6ff, 0x0b0f20, 0.8);
+    const directional = new THREE.DirectionalLight(0xcde2ff, 1.1);
+    directional.position.set(8, 18, 22);
+
+    this.scene.add(ambient, hemisphere, directional);
+  }
+
+  private createStarfieldPoints(initialState: SceneState): {
+    points: THREE.Points;
+    positions: Float32Array;
+    colors: Float32Array;
+    positionAttr: THREE.BufferAttribute;
+    colorAttr: THREE.BufferAttribute;
+  } {
+    const count = initialState.stars.length;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+
+    const geometry = new THREE.BufferGeometry();
+    const positionAttr = new THREE.BufferAttribute(positions, 3);
+    const colorAttr = new THREE.BufferAttribute(colors, 3);
+    geometry.setAttribute('position', positionAttr);
+    geometry.setAttribute('color', colorAttr);
+
+    const material = new THREE.PointsMaterial({
+      size: 0.28,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      sizeAttenuation: true,
+      depthWrite: false,
+    });
+
+    const points = new THREE.Points(geometry, material);
+    points.name = 'starfield';
+
+    return { points, positions, colors, positionAttr, colorAttr };
+  }
+
+  private createArenaCorridor(): THREE.Group {
+    const staticGroup = new THREE.Group();
+    staticGroup.name = 'arena-static-rails';
+
+    const minZ = ARENA_CONFIG.starMinZ + 12;
+    const maxZ = ARENA_CONFIG.playerZ + 6;
+    const length = maxZ - minZ;
+    const centerZ = (minZ + maxZ) / 2;
+
+    // Longitudinal floor grid lines for depth perception.
+    const floorVertices: number[] = [];
+    for (let x = ARENA_CONFIG.minX; x <= ARENA_CONFIG.maxX; x += ARENA_CONFIG.gridCellSpacing) {
+      floorVertices.push(x, 0, minZ, x, 0, maxZ);
+    }
+    const floorGeo = new THREE.BufferGeometry();
+    floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorVertices, 3));
+    const floorMat = new THREE.LineBasicMaterial({
+      color: 0x1c3d6e,
+      transparent: true,
+      opacity: 0.55,
+    });
+    staticGroup.add(new THREE.LineSegments(floorGeo, floorMat));
+
+    // Shared lateral glowing rails marking x = minX and x = maxX.
+    const railGeo = new THREE.BoxGeometry(0.18, 0.16, length);
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.2,
+      roughness: 0.3,
+      metalness: 0.6,
+    });
+    const leftRail = new THREE.Mesh(railGeo, railMat);
+    leftRail.position.set(ARENA_CONFIG.minX, 0.08, centerZ);
+    const rightRail = new THREE.Mesh(railGeo, railMat);
+    rightRail.position.set(ARENA_CONFIG.maxX, 0.08, centerZ);
+    staticGroup.add(leftRail, rightRail);
+
+    // Subtle shared upper guide rails for corridor framing.
+    const topRailGeo = new THREE.BoxGeometry(0.08, 0.08, length);
+    const topRailMat = new THREE.MeshBasicMaterial({
+      color: 0x6366f1,
+      transparent: true,
+      opacity: 0.35,
+    });
+    const topLeftRail = new THREE.Mesh(topRailGeo, topRailMat);
+    topLeftRail.position.set(ARENA_CONFIG.minX, ARENA_CONFIG.height * 0.72, centerZ);
+    const topRightRail = new THREE.Mesh(topRailGeo, topRailMat);
+    topRightRail.position.set(ARENA_CONFIG.maxX, ARENA_CONFIG.height * 0.72, centerZ);
+    staticGroup.add(topLeftRail, topRightRail);
+
+    // Defense line marker clearly visible in first-person view at z = defenseLineZ.
+    const defenseMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b5c,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const defenseGeo = new THREE.BoxGeometry(ARENA_CONFIG.width, 0.08, 0.24);
+    const defenseLine = new THREE.Mesh(defenseGeo, defenseMat);
+    defenseLine.position.set(0, 0.06, ARENA_CONFIG.defenseLineZ);
+    defenseLine.name = 'defense-line';
+    staticGroup.add(defenseLine);
+
+    const pylonGeo = new THREE.BoxGeometry(0.22, 2.0, 0.22);
+    const leftPylon = new THREE.Mesh(pylonGeo, defenseMat);
+    leftPylon.position.set(ARENA_CONFIG.minX, 1.0, ARENA_CONFIG.defenseLineZ);
+    leftPylon.name = 'defense-line-pylon-left';
+    const rightPylon = new THREE.Mesh(pylonGeo, defenseMat);
+    rightPylon.position.set(ARENA_CONFIG.maxX, 1.0, ARENA_CONFIG.defenseLineZ);
+    rightPylon.name = 'defense-line-pylon-right';
+    staticGroup.add(leftPylon, rightPylon);
+
+    // Distant horizon ring reinforcing the forward trajectory toward -Z.
+    const ringGeo = new THREE.RingGeometry(11.5, 11.9, 64);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x7c3aed,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.25,
+    });
+    const horizonRing = new THREE.Mesh(ringGeo, ringMat);
+    horizonRing.position.set(0, 4.5, ARENA_CONFIG.spawnZ - 26);
+    staticGroup.add(horizonRing);
+
+    this.scene.add(staticGroup);
+
+    // Scrolling cross-bars moving in +Z to deliver continuous forward-motion sensation.
+    const scrollingGroup = new THREE.Group();
+    scrollingGroup.name = 'arena-scrolling-grid';
+    const barVertices: number[] = [];
+    for (
+      let z = minZ - ARENA_CONFIG.gridCellSpacing;
+      z <= maxZ + ARENA_CONFIG.gridCellSpacing;
+      z += ARENA_CONFIG.gridCellSpacing
+    ) {
+      barVertices.push(ARENA_CONFIG.minX, 0.01, z, ARENA_CONFIG.maxX, 0.01, z);
+    }
+    const barGeo = new THREE.BufferGeometry();
+    barGeo.setAttribute('position', new THREE.Float32BufferAttribute(barVertices, 3));
+    const barMat = new THREE.LineBasicMaterial({
+      color: 0x2563eb,
+      transparent: true,
+      opacity: 0.5,
+    });
+    scrollingGroup.add(new THREE.LineSegments(barGeo, barMat));
+
+    return scrollingGroup;
+  }
+
+  private createCockpitFrame(): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'fps-cockpit-frame';
+
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: 0x0b1224,
+      emissiveIntensity: 0.35,
+      roughness: 0.45,
+      metalness: 0.75,
+    });
+    const trimMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.75,
+    });
+
+    // Minimal lower console dash sitting below the central aiming sightline.
+    const dashGeo = new THREE.BoxGeometry(1.75, 0.14, 0.35);
+    const dash = new THREE.Mesh(dashGeo, hullMat);
+    dash.position.set(0, -0.52, -0.92);
+    dash.rotation.x = 0.2;
+    group.add(dash);
+
+    const dashTrimGeo = new THREE.BoxGeometry(1.36, 0.014, 0.02);
+    const dashTrim = new THREE.Mesh(dashTrimGeo, trimMat);
+    dashTrim.position.set(0, -0.445, -0.82);
+    group.add(dashTrim);
+
+    // Subtle shared angled lateral canopy struts.
+    const strutGeo = new THREE.BoxGeometry(0.032, 1.3, 0.05);
+    const leftStrut = new THREE.Mesh(strutGeo, hullMat);
+    leftStrut.position.set(-0.98, 0.02, -0.95);
+    leftStrut.rotation.z = -0.22;
+
+    const rightStrut = new THREE.Mesh(strutGeo, hullMat);
+    rightStrut.position.set(0.98, 0.02, -0.95);
+    rightStrut.rotation.z = 0.22;
+
+    const trimStrutGeo = new THREE.BoxGeometry(0.008, 1.24, 0.012);
+    const leftTrim = new THREE.Mesh(trimStrutGeo, trimMat);
+    leftTrim.position.set(-0.955, 0.02, -0.92);
+    leftTrim.rotation.z = -0.22;
+
+    const rightTrim = new THREE.Mesh(trimStrutGeo, trimMat);
+    rightTrim.position.set(0.955, 0.02, -0.92);
+    rightTrim.rotation.z = 0.22;
+
+    group.add(leftStrut, rightStrut, leftTrim, rightTrim);
+
+    return group;
+  }
+
+  public sync(state: Readonly<SceneState>): void {
+    if (this.disposed) {
+      return;
+    }
+
+    this.camera.position.set(
+      state.camera.position.x,
+      state.camera.position.y,
+      state.camera.position.z,
+    );
+    this.camera.rotation.y = state.camera.yaw;
+    this.camera.rotation.x = state.camera.pitch;
+    this.camera.rotation.z = 0;
+
+    if (this.camera.fov !== state.camera.fov) {
+      this.camera.fov = state.camera.fov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const stars = state.stars;
+    const count = Math.min(stars.length, this.starPositions.length / 3);
+    for (let i = 0; i < count; i++) {
+      const star = stars[i];
+      const idx = i * 3;
+      this.starPositions[idx] = star.x;
+      this.starPositions[idx + 1] = star.y;
+      this.starPositions[idx + 2] = star.z;
+
+      const b = star.brightness;
+      this.starColors[idx] = b * 0.85;
+      this.starColors[idx + 1] = b * 0.92;
+      this.starColors[idx + 2] = b;
+    }
+    this.starPositionAttr.needsUpdate = true;
+    this.starColorAttr.needsUpdate = true;
+
+    this.scrollingGridGroup.position.z = state.gridScrollOffset;
+  }
+
+  public render(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public getDomElement(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  private readonly handleResize = (): void => {
+    if (this.disposed) {
+      return;
+    }
+    const { width, height } = this.getViewportSize();
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  };
+
+  public dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+
+    window.removeEventListener('resize', this.handleResize);
+
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+
+    this.scene.traverse((object) => {
+      const disposableObject = object as {
+        geometry?: THREE.BufferGeometry;
+        material?: THREE.Material | THREE.Material[];
+      };
+
+      if (disposableObject.geometry) {
+        geometries.add(disposableObject.geometry);
+      }
+
+      if (Array.isArray(disposableObject.material)) {
+        for (const mat of disposableObject.material) {
+          materials.add(mat);
+        }
+      } else if (disposableObject.material) {
+        materials.add(disposableObject.material);
+      }
+    });
+
+    for (const geometry of geometries) {
+      geometry.dispose();
+    }
+    for (const material of materials) {
+      material.dispose();
+    }
+
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
