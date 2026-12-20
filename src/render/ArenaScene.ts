@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { ARENA_CONFIG } from '../core/config';
+import { LIGHTING_CONFIG } from '../core/lightingConfig';
 import type { SceneState } from '../core/sceneState';
+import { OrbitalEnvironment } from './OrbitalEnvironment';
 
-const BG_COLOR = 0x03050c;
-const FOG_DENSITY = 0.013;
 const PLAYER_PROJECTILE_POOL_SIZE = 8;
 const ENEMY_PROJECTILE_POOL_SIZE = 16;
 const EXPLOSION_PARTICLE_COUNT = 72;
@@ -23,6 +23,7 @@ export class ArenaScene {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly orbitalEnvironment: OrbitalEnvironment;
   private readonly starPositions: Float32Array;
   private readonly starColors: Float32Array;
   private readonly starPositionAttr: THREE.BufferAttribute;
@@ -50,8 +51,8 @@ export class ArenaScene {
     this.container = container;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(BG_COLOR);
-    this.scene.fog = new THREE.FogExp2(BG_COLOR, FOG_DENSITY);
+    this.scene.background = new THREE.Color(LIGHTING_CONFIG.fogColor);
+    this.scene.fog = new THREE.FogExp2(LIGHTING_CONFIG.fogColor, LIGHTING_CONFIG.fogDensity);
 
     const { width, height } = this.getViewportSize();
     this.camera = new THREE.PerspectiveCamera(
@@ -68,9 +69,14 @@ export class ArenaScene {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = LIGHTING_CONFIG.toneMappingExposure;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
-    this.setupLights();
+    this.orbitalEnvironment = new OrbitalEnvironment(this.scene, this.renderer);
 
     const starResources = this.createStarfieldPoints(initialState);
     this.starPositions = starResources.positions;
@@ -113,15 +119,6 @@ export class ArenaScene {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     return { width, height };
-  }
-
-  private setupLights(): void {
-    const ambient = new THREE.AmbientLight(0x4b5d8a, 0.9);
-    const hemisphere = new THREE.HemisphereLight(0x7aa6ff, 0x0b0f20, 0.8);
-    const directional = new THREE.DirectionalLight(0xcde2ff, 1.1);
-    directional.position.set(8, 18, 22);
-
-    this.scene.add(ambient, hemisphere, directional);
   }
 
   private createStarfieldPoints(initialState: SceneState): {
@@ -173,20 +170,33 @@ export class ArenaScene {
     const floorGeo = new THREE.BufferGeometry();
     floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorVertices, 3));
     const floorMat = new THREE.LineBasicMaterial({
-      color: 0x1c3d6e,
+      color: 0x3b82f6,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.28,
     });
     staticGroup.add(new THREE.LineSegments(floorGeo, floorMat));
+
+    // Subtle soft-shadow receiver plane aligned with tactical orbital floor.
+    const shadowPlaneGeo = new THREE.PlaneGeometry(ARENA_CONFIG.width, 64);
+    shadowPlaneGeo.rotateX(-Math.PI / 2);
+    const shadowPlaneMat = new THREE.ShadowMaterial({
+      opacity: 0.35,
+    });
+    const shadowPlane = new THREE.Mesh(shadowPlaneGeo, shadowPlaneMat);
+    shadowPlane.name = 'arena-shadow-receiver';
+    shadowPlane.position.set(0, 0.004, -18);
+    shadowPlane.receiveShadow = true;
+    staticGroup.add(shadowPlane);
 
     // Shared lateral glowing rails marking x = minX and x = maxX.
     const railGeo = new THREE.BoxGeometry(0.18, 0.16, length);
     const railMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
+      color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.2,
-      roughness: 0.3,
-      metalness: 0.6,
+      emissiveIntensity: 0.9,
+      roughness: 0.28,
+      metalness: 0.82,
+      envMapIntensity: 1.25,
     });
     const leftRail = new THREE.Mesh(railGeo, railMat);
     leftRail.position.set(ARENA_CONFIG.minX, 0.08, centerZ);
@@ -197,9 +207,9 @@ export class ArenaScene {
     // Subtle shared upper guide rails for corridor framing.
     const topRailGeo = new THREE.BoxGeometry(0.08, 0.08, length);
     const topRailMat = new THREE.MeshBasicMaterial({
-      color: 0x6366f1,
+      color: 0x60a5fa,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.18,
     });
     const topLeftRail = new THREE.Mesh(topRailGeo, topRailMat);
     topLeftRail.position.set(ARENA_CONFIG.minX, ARENA_CONFIG.height * 0.72, centerZ);
@@ -208,10 +218,14 @@ export class ArenaScene {
     staticGroup.add(topLeftRail, topRightRail);
 
     // Defense line marker clearly visible in first-person view at z = defenseLineZ.
-    const defenseMat = new THREE.MeshBasicMaterial({
+    const defenseMat = new THREE.MeshStandardMaterial({
       color: 0xff3b5c,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.95,
+      roughness: 0.35,
+      metalness: 0.65,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.9,
     });
     const defenseGeo = new THREE.BoxGeometry(ARENA_CONFIG.width, 0.08, 0.24);
     const defenseLine = new THREE.Mesh(defenseGeo, defenseMat);
@@ -227,18 +241,6 @@ export class ArenaScene {
     rightPylon.position.set(ARENA_CONFIG.maxX, 1.0, ARENA_CONFIG.defenseLineZ);
     rightPylon.name = 'defense-line-pylon-right';
     staticGroup.add(leftPylon, rightPylon);
-
-    // Distant horizon ring reinforcing the forward trajectory toward -Z.
-    const ringGeo = new THREE.RingGeometry(11.5, 11.9, 64);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x7c3aed,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.25,
-    });
-    const horizonRing = new THREE.Mesh(ringGeo, ringMat);
-    horizonRing.position.set(0, 4.5, ARENA_CONFIG.spawnZ - 26);
-    staticGroup.add(horizonRing);
 
     this.scene.add(staticGroup);
 
@@ -256,9 +258,9 @@ export class ArenaScene {
     const barGeo = new THREE.BufferGeometry();
     barGeo.setAttribute('position', new THREE.Float32BufferAttribute(barVertices, 3));
     const barMat = new THREE.LineBasicMaterial({
-      color: 0x2563eb,
+      color: 0x3b82f6,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.24,
     });
     scrollingGroup.add(new THREE.LineSegments(barGeo, barMat));
 
@@ -273,16 +275,17 @@ export class ArenaScene {
     group.name = 'fps-cockpit-frame';
 
     const hullMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      emissive: 0x0b1224,
-      emissiveIntensity: 0.35,
-      roughness: 0.45,
-      metalness: 0.75,
+      color: 0x1e293b,
+      emissive: 0x070d1a,
+      emissiveIntensity: 0.22,
+      roughness: 0.36,
+      metalness: 0.88,
+      envMapIntensity: 1.35,
     });
     const trimMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.8,
     });
 
     // Minimal lower console dash sitting below the central aiming sightline.
@@ -290,6 +293,7 @@ export class ArenaScene {
     const dash = new THREE.Mesh(dashGeo, hullMat);
     dash.position.set(0, -0.52, -0.92);
     dash.rotation.x = 0.2;
+    dash.receiveShadow = true;
     group.add(dash);
 
     const dashTrimGeo = new THREE.BoxGeometry(1.36, 0.014, 0.02);
@@ -378,9 +382,10 @@ export class ArenaScene {
         new THREE.MeshStandardMaterial({
           color: INVADER_ROW_COLORS[r] ?? 0xf472b6,
           emissive: INVADER_ROW_EMISSIVE[r] ?? 0xbe185d,
-          emissiveIntensity: 0.75,
-          roughness: 0.35,
-          metalness: 0.5,
+          emissiveIntensity: 0.32,
+          roughness: 0.30,
+          metalness: 0.82,
+          envMapIntensity: 1.35,
         }),
       );
     }
@@ -394,13 +399,21 @@ export class ArenaScene {
       ship.name = `invader-${inv.id}`;
 
       const body = new THREE.Mesh(bodyGeo, mat);
+      body.castShadow = true;
+      body.receiveShadow = true;
       const crest = new THREE.Mesh(crestGeo, mat);
       crest.position.set(0, 0.46, 0);
+      crest.castShadow = true;
+      crest.receiveShadow = true;
 
       const leftWing = new THREE.Mesh(wingGeo, mat);
       leftWing.position.set(-0.72, -0.06, 0.06);
+      leftWing.castShadow = true;
+      leftWing.receiveShadow = true;
       const rightWing = new THREE.Mesh(wingGeo, mat);
       rightWing.position.set(0.72, -0.06, 0.06);
+      rightWing.castShadow = true;
+      rightWing.receiveShadow = true;
 
       const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
       leftEye.position.set(-0.26, 0.06, 0.37);
@@ -432,10 +445,11 @@ export class ArenaScene {
       const b = initialState.barriers[i];
       const mat = new THREE.MeshStandardMaterial({
         color: BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8,
-        emissive: 0x1e293b,
-        emissiveIntensity: 0.45,
-        roughness: 0.85,
-        metalness: 0.2,
+        emissive: 0x0f172a,
+        emissiveIntensity: 0.18,
+        roughness: 0.78,
+        metalness: 0.25,
+        envMapIntensity: 0.9,
         flatShading: true,
       });
       const mesh = new THREE.Mesh(geo, mat);
@@ -443,6 +457,8 @@ export class ArenaScene {
       mesh.position.set(b.x, b.y, b.z);
       mesh.scale.set(b.halfWidth, b.halfHeight, b.halfDepth);
       mesh.rotation.set(0.2 * i, 0.55 * i, 0.1 * i);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
 
       meshes.push(mesh);
       materials.push(mat);
@@ -621,6 +637,7 @@ export class ArenaScene {
     this.starColorAttr.needsUpdate = true;
 
     this.scrollingGridGroup.position.z = state.gridScrollOffset;
+    this.orbitalEnvironment.update(state.elapsedTime);
 
     const invaders = state.formation.invaders;
     const invCount = Math.min(invaders.length, this.invaderMeshes.length);
@@ -779,6 +796,7 @@ export class ArenaScene {
       material.dispose();
     }
 
+    this.orbitalEnvironment.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     if (this.renderer.domElement.parentElement === this.container) {
