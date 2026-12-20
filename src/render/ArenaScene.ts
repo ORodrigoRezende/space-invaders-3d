@@ -4,7 +4,10 @@ import type { SceneState } from '../core/sceneState';
 
 const BG_COLOR = 0x03050c;
 const FOG_DENSITY = 0.013;
-const PROJECTILE_POOL_SIZE = 8;
+const PLAYER_PROJECTILE_POOL_SIZE = 8;
+const ENEMY_PROJECTILE_POOL_SIZE = 16;
+const INVADER_ROW_COLORS: readonly number[] = [0xa855f7, 0x3b82f6, 0x22d3ee, 0xf472b6];
+const INVADER_ROW_EMISSIVE: readonly number[] = [0x6b21a8, 0x1d4ed8, 0x0e7490, 0xbe185d];
 
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -17,7 +20,9 @@ export class ArenaScene {
   private readonly starColorAttr: THREE.BufferAttribute;
   private readonly scrollingGridGroup: THREE.Group;
   private readonly cockpitGroup: THREE.Group;
-  private readonly projectileMeshes: THREE.Mesh[];
+  private readonly invaderMeshes: THREE.Group[];
+  private readonly playerProjectileMeshes: THREE.Mesh[];
+  private readonly enemyProjectileMeshes: THREE.Mesh[];
   private readonly tempLookTarget = new THREE.Vector3();
   private disposed = false;
 
@@ -57,8 +62,13 @@ export class ArenaScene {
     this.scrollingGridGroup = this.createArenaCorridor();
     this.scene.add(this.scrollingGridGroup);
 
-    const projectileResources = this.createProjectilePool();
-    this.projectileMeshes = projectileResources.meshes;
+    const invaderResources = this.createInvaderMeshes(initialState);
+    this.invaderMeshes = invaderResources.meshes;
+    this.scene.add(invaderResources.group);
+
+    const projectileResources = this.createProjectilePools();
+    this.playerProjectileMeshes = projectileResources.playerMeshes;
+    this.enemyProjectileMeshes = projectileResources.enemyMeshes;
     this.scene.add(projectileResources.group);
 
     this.cockpitGroup = this.createCockpitFrame();
@@ -316,27 +326,98 @@ export class ArenaScene {
     return group;
   }
 
-  private createProjectilePool(): { group: THREE.Group; meshes: THREE.Mesh[] } {
+  private createInvaderMeshes(initialState: SceneState): {
+    group: THREE.Group;
+    meshes: THREE.Group[];
+  } {
     const group = new THREE.Group();
-    group.name = 'projectile-pool';
+    group.name = 'invader-formation';
 
-    const geometry = new THREE.CapsuleGeometry(0.11, 0.9, 6, 8);
-    geometry.rotateX(Math.PI / 2);
+    const bodyGeo = new THREE.BoxGeometry(1.15, 0.72, 0.72);
+    const wingGeo = new THREE.BoxGeometry(0.36, 0.44, 0.56);
+    const crestGeo = new THREE.BoxGeometry(0.66, 0.24, 0.52);
+    const eyeGeo = new THREE.BoxGeometry(0.22, 0.14, 0.08);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
 
-    const material = new THREE.MeshBasicMaterial({
-      color: 0x38f8ff,
-    });
+    const rowMaterials: THREE.MeshStandardMaterial[] = [];
+    for (let r = 0; r < ARENA_CONFIG.invaderRows; r++) {
+      rowMaterials.push(
+        new THREE.MeshStandardMaterial({
+          color: INVADER_ROW_COLORS[r] ?? 0xf472b6,
+          emissive: INVADER_ROW_EMISSIVE[r] ?? 0xbe185d,
+          emissiveIntensity: 0.75,
+          roughness: 0.35,
+          metalness: 0.5,
+        }),
+      );
+    }
 
-    const meshes: THREE.Mesh[] = [];
-    for (let i = 0; i < PROJECTILE_POOL_SIZE; i++) {
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.visible = false;
-      mesh.name = `player-projectile-${i}`;
-      meshes.push(mesh);
-      group.add(mesh);
+    const meshes: THREE.Group[] = [];
+    for (let i = 0; i < initialState.formation.invaders.length; i++) {
+      const inv = initialState.formation.invaders[i];
+      const mat = rowMaterials[inv.row] ?? rowMaterials[rowMaterials.length - 1];
+
+      const ship = new THREE.Group();
+      ship.name = `invader-${inv.id}`;
+
+      const body = new THREE.Mesh(bodyGeo, mat);
+      const crest = new THREE.Mesh(crestGeo, mat);
+      crest.position.set(0, 0.46, 0);
+
+      const leftWing = new THREE.Mesh(wingGeo, mat);
+      leftWing.position.set(-0.72, -0.06, 0.06);
+      const rightWing = new THREE.Mesh(wingGeo, mat);
+      rightWing.position.set(0.72, -0.06, 0.06);
+
+      const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+      leftEye.position.set(-0.26, 0.06, 0.37);
+      const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+      rightEye.position.set(0.26, 0.06, 0.37);
+
+      ship.add(body, crest, leftWing, rightWing, leftEye, rightEye);
+      ship.position.set(inv.x, inv.y, inv.z);
+      meshes.push(ship);
+      group.add(ship);
     }
 
     return { group, meshes };
+  }
+
+  private createProjectilePools(): {
+    group: THREE.Group;
+    playerMeshes: THREE.Mesh[];
+    enemyMeshes: THREE.Mesh[];
+  } {
+    const group = new THREE.Group();
+    group.name = 'projectile-pools';
+
+    const playerGeo = new THREE.CapsuleGeometry(0.11, 0.9, 6, 8);
+    playerGeo.rotateX(Math.PI / 2);
+    const playerMat = new THREE.MeshBasicMaterial({ color: 0x38f8ff });
+
+    const playerMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < PLAYER_PROJECTILE_POOL_SIZE; i++) {
+      const mesh = new THREE.Mesh(playerGeo, playerMat);
+      mesh.visible = false;
+      mesh.name = `player-projectile-${i}`;
+      playerMeshes.push(mesh);
+      group.add(mesh);
+    }
+
+    const enemyGeo = new THREE.CapsuleGeometry(0.14, 0.72, 6, 8);
+    enemyGeo.rotateX(Math.PI / 2);
+    const enemyMat = new THREE.MeshBasicMaterial({ color: 0xa3e635 });
+
+    const enemyMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < ENEMY_PROJECTILE_POOL_SIZE; i++) {
+      const mesh = new THREE.Mesh(enemyGeo, enemyMat);
+      mesh.visible = false;
+      mesh.name = `enemy-projectile-${i}`;
+      enemyMeshes.push(mesh);
+      group.add(mesh);
+    }
+
+    return { group, playerMeshes, enemyMeshes };
   }
 
   public sync(state: Readonly<SceneState>): void {
@@ -377,15 +458,42 @@ export class ArenaScene {
 
     this.scrollingGridGroup.position.z = state.gridScrollOffset;
 
+    const invaders = state.formation.invaders;
+    const invCount = Math.min(invaders.length, this.invaderMeshes.length);
+    for (let i = 0; i < invCount; i++) {
+      const inv = invaders[i];
+      const mesh = this.invaderMeshes[i];
+      mesh.visible = inv.alive;
+      if (inv.alive) {
+        const bob = Math.sin(state.elapsedTime * 2.8 + inv.col * 0.55 + inv.row * 0.8) * 0.12;
+        mesh.position.set(inv.x, inv.y + bob, inv.z);
+      }
+    }
+
     const projectiles = state.projectiles;
-    let poolIndex = 0;
-    for (let i = 0; i < projectiles.length && poolIndex < this.projectileMeshes.length; i++) {
+    let playerPoolIdx = 0;
+    let enemyPoolIdx = 0;
+    for (let i = 0; i < projectiles.length; i++) {
       const projectile = projectiles[i];
       if (!projectile.active) {
         continue;
       }
 
-      const mesh = this.projectileMeshes[poolIndex];
+      let mesh: THREE.Mesh | undefined;
+      if (projectile.owner === 'player') {
+        if (playerPoolIdx < this.playerProjectileMeshes.length) {
+          mesh = this.playerProjectileMeshes[playerPoolIdx];
+          playerPoolIdx += 1;
+        }
+      } else if (enemyPoolIdx < this.enemyProjectileMeshes.length) {
+        mesh = this.enemyProjectileMeshes[enemyPoolIdx];
+        enemyPoolIdx += 1;
+      }
+
+      if (!mesh) {
+        continue;
+      }
+
       mesh.position.set(projectile.x, projectile.y, projectile.z);
       this.tempLookTarget.set(
         projectile.x + projectile.vx,
@@ -394,11 +502,13 @@ export class ArenaScene {
       );
       mesh.lookAt(this.tempLookTarget);
       mesh.visible = true;
-      poolIndex += 1;
     }
 
-    for (let i = poolIndex; i < this.projectileMeshes.length; i++) {
-      this.projectileMeshes[i].visible = false;
+    for (let i = playerPoolIdx; i < this.playerProjectileMeshes.length; i++) {
+      this.playerProjectileMeshes[i].visible = false;
+    }
+    for (let i = enemyPoolIdx; i < this.enemyProjectileMeshes.length; i++) {
+      this.enemyProjectileMeshes[i].visible = false;
     }
   }
 

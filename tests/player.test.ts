@@ -104,9 +104,9 @@ describe('player', () => {
 
   it('computes unit-length forward aim direction vectors matching YXZ camera rotation', () => {
     const straight = getAimDirection(0, 0);
-    expect(straight.x).toBeCloseTo(0);
-    expect(straight.y).toBeCloseTo(0);
-    expect(straight.z).toBeCloseTo(-1);
+    expect(straight.x).toBe(0);
+    expect(straight.y).toBe(0);
+    expect(straight.z).toBe(-1);
 
     // Negative yaw looks right (+X); positive pitch looks up (+Y).
     const rightUp = getAimDirection(-ARENA_CONFIG.maxAimYawRad, ARENA_CONFIG.maxAimPitchRad);
