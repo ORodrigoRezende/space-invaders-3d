@@ -56,6 +56,7 @@ export class ArenaScene {
   private readonly tempLookTarget = new THREE.Vector3();
   private readonly tempDummy = new THREE.Object3D();
   private readonly tempColor = new THREE.Color();
+  private readonly moltenAmberColor = new THREE.Color(0xff9a2e);
   private disposed = false;
 
   constructor(
@@ -220,10 +221,10 @@ export class ArenaScene {
     const railMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.9,
-      roughness: 0.28,
-      metalness: 0.82,
-      envMapIntensity: 1.25,
+      emissiveIntensity: 0.48,
+      roughness: 0.58,
+      metalness: 0.42,
+      envMapIntensity: 0.65,
     });
     const leftRail = new THREE.Mesh(railGeo, railMat);
     leftRail.position.set(ARENA_CONFIG.minX, 0.08, centerZ);
@@ -248,9 +249,10 @@ export class ArenaScene {
     const defenseMat = new THREE.MeshStandardMaterial({
       color: 0xff3b5c,
       emissive: 0xf43f5e,
-      emissiveIntensity: 0.95,
-      roughness: 0.35,
-      metalness: 0.65,
+      emissiveIntensity: 0.65,
+      roughness: 0.52,
+      metalness: 0.35,
+      envMapIntensity: 0.65,
       transparent: true,
       opacity: 0.9,
     });
@@ -304,34 +306,35 @@ export class ArenaScene {
     const dashMat = new THREE.MeshStandardMaterial({
       color: 0x161f30,
       emissive: 0x050a14,
-      emissiveIntensity: 0.2,
-      roughness: 0.68,
-      metalness: 0.28,
+      emissiveIntensity: 0.12,
+      roughness: 0.82,
+      metalness: 0.14,
       normalMap: this.proceduralTextures.cockpitNormal,
       normalScale: new THREE.Vector2(0.55, 0.55),
       roughnessMap: this.proceduralTextures.cockpitRoughness,
-      envMapIntensity: 0.95,
+      envMapIntensity: 0.55,
     });
 
     const strutMat = new THREE.MeshStandardMaterial({
       color: 0x243146,
       emissive: 0x070d1a,
-      emissiveIntensity: 0.22,
-      roughness: 0.36,
-      metalness: 0.85,
+      emissiveIntensity: 0.12,
+      roughness: 0.64,
+      metalness: 0.45,
       normalMap: this.proceduralTextures.cockpitNormal,
       normalScale: new THREE.Vector2(0.45, 0.45),
       roughnessMap: this.proceduralTextures.hullRoughness,
       metalnessMap: this.proceduralTextures.hullMetalness,
-      envMapIntensity: 1.35,
+      envMapIntensity: 0.65,
     });
 
     const trimMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.78,
-      roughness: 0.25,
-      metalness: 0.35,
+      emissiveIntensity: 0.55,
+      roughness: 0.55,
+      metalness: 0.25,
+      envMapIntensity: 0.55,
       transparent: true,
       opacity: 0.86,
     });
@@ -422,13 +425,13 @@ export class ArenaScene {
       color: 0x2b3648,
       emissive: 0x090f1c,
       emissiveIntensity: 0.16,
-      roughness: 0.38,
-      metalness: 0.88,
+      roughness: 0.48,
+      metalness: 0.78,
       normalMap: this.proceduralTextures.hullNormal,
       normalScale: new THREE.Vector2(0.65, 0.65),
       roughnessMap: this.proceduralTextures.hullRoughness,
       metalnessMap: this.proceduralTextures.hullMetalness,
-      envMapIntensity: 1.25,
+      envMapIntensity: 0.85,
     });
 
     const rowMaterialSets: RowMaterialSet[] = INVADER_ROW_PALETTE.map((palette) => ({
@@ -436,26 +439,26 @@ export class ArenaScene {
         color: palette.colorHex,
         emissive: palette.emissiveHex,
         emissiveIntensity: palette.emissiveIntensity,
-        roughness: 0.32,
-        metalness: 0.85,
+        roughness: 0.44,
+        metalness: 0.78,
         normalMap: this.proceduralTextures.hullNormal,
         normalScale: new THREE.Vector2(0.75, 0.75),
         roughnessMap: this.proceduralTextures.hullRoughness,
         metalnessMap: this.proceduralTextures.hullMetalness,
-        envMapIntensity: 1.35,
+        envMapIntensity: 0.85,
       }),
       accent: accentMaterial,
       visor: new THREE.MeshStandardMaterial({
         color: palette.visorHex,
         emissive: palette.visorHex,
-        emissiveIntensity: 2.0,
+        emissiveIntensity: 3.2,
         roughness: 0.18,
         metalness: 0.25,
       }),
       thruster: new THREE.MeshStandardMaterial({
         color: palette.thrusterHex,
         emissive: palette.thrusterHex,
-        emissiveIntensity: 3.0,
+        emissiveIntensity: 4.8,
         roughness: 0.2,
         metalness: 0.25,
       }),
@@ -520,7 +523,8 @@ export class ArenaScene {
     for (let i = 0; i < initialState.barriers.length; i++) {
       const b = initialState.barriers[i];
       const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
-      const fissureHdrBoost = b.hp < b.maxHp ? 4.2 : 1.0;
+      const damageRatio = b.maxHp > 0 ? Math.max(0, Math.min(1, 1 - b.hp / b.maxHp)) : 0;
+      const fissureHdrBoost = b.hp < b.maxHp ? 1.0 + damageRatio * 9.5 : 1.0;
       const mat = new THREE.MeshStandardMaterial({
         color: appearance.albedoHex,
         map: this.proceduralTextures.rockAlbedo,
@@ -529,11 +533,14 @@ export class ArenaScene {
         roughnessMap: this.proceduralTextures.rockRoughness,
         roughness: 0.92,
         metalness: 0.12,
-        envMapIntensity: 0.85,
+        envMapIntensity: 0.7,
         emissiveMap: this.proceduralTextures.fissureEmissive,
         emissive: appearance.fissureHex,
         emissiveIntensity: appearance.emissiveIntensity * fissureHdrBoost,
       });
+      if (b.hp < b.maxHp) {
+        mat.emissive.lerp(this.moltenAmberColor, 0.45);
+      }
 
       const asteroid = barrierPrototype.clone(true);
       asteroid.name = `barrier-${b.id}`;
@@ -569,7 +576,7 @@ export class ArenaScene {
     const playerGeo = new THREE.CapsuleGeometry(0.11, 0.9, 6, 8);
     playerGeo.rotateX(Math.PI / 2);
     const playerMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x38f8ff).multiplyScalar(2.6),
+      color: new THREE.Color(0x38f8ff).multiplyScalar(3.4),
     });
 
     const playerMeshes: THREE.Mesh[] = [];
@@ -584,7 +591,7 @@ export class ArenaScene {
     const enemyGeo = new THREE.CapsuleGeometry(0.14, 0.72, 6, 8);
     enemyGeo.rotateX(Math.PI / 2);
     const enemyMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xa3e635).multiplyScalar(2.6),
+      color: new THREE.Color(0xa3e635).multiplyScalar(3.4),
     });
 
     const enemyMeshes: THREE.Mesh[] = [];
@@ -627,7 +634,7 @@ export class ArenaScene {
     if (this.disposed) {
       return;
     }
-    this.tempColor.setHex(colorHex).multiplyScalar(2.4);
+    this.tempColor.setHex(colorHex).multiplyScalar(3.2);
     const safeCount = Math.min(count, EXPLOSION_PARTICLE_COUNT);
     for (let i = 0; i < safeCount; i++) {
       const idx = this.particleCursor;
@@ -769,9 +776,13 @@ export class ArenaScene {
         const shrink = 0.62 + 0.38 * ratio;
         mesh.scale.set(b.halfWidth * shrink, b.halfHeight * shrink, b.halfDepth * shrink);
         const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
-        const fissureHdrBoost = b.hp < b.maxHp ? 4.2 : 1.0;
+        const damageRatio = b.maxHp > 0 ? Math.max(0, Math.min(1, 1 - b.hp / b.maxHp)) : 0;
+        const fissureHdrBoost = b.hp < b.maxHp ? 1.0 + damageRatio * 9.5 : 1.0;
         mat.color.setHex(appearance.albedoHex);
         mat.emissive.setHex(appearance.fissureHex);
+        if (b.hp < b.maxHp) {
+          mat.emissive.lerp(this.moltenAmberColor, 0.45);
+        }
         mat.emissiveIntensity = appearance.emissiveIntensity * fissureHdrBoost;
       }
     }
@@ -779,11 +790,11 @@ export class ArenaScene {
     if (state.damageFlashTimer > 0) {
       this.cockpitTrimMaterial.color.setHex(0xff3b5c);
       this.cockpitTrimMaterial.emissive.setHex(0xf43f5e);
-      this.cockpitTrimMaterial.emissiveIntensity = 1.8;
+      this.cockpitTrimMaterial.emissiveIntensity = 2.4;
     } else {
       this.cockpitTrimMaterial.color.setHex(0x38bdf8);
       this.cockpitTrimMaterial.emissive.setHex(0x0ea5e9);
-      this.cockpitTrimMaterial.emissiveIntensity = 0.78;
+      this.cockpitTrimMaterial.emissiveIntensity = 0.55;
     }
 
     const projectiles = state.projectiles;
@@ -842,7 +853,7 @@ export class ArenaScene {
     if (this.disposed) {
       return;
     }
-    if (this.postProcessing.getSettings().enabled) {
+    if (this.postProcessing.isEnabled()) {
       this.postProcessing.render();
     } else {
       this.renderer.render(this.scene, this.camera);

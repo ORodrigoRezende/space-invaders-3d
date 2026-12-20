@@ -13,7 +13,7 @@ export interface PostProcessSettings {
 export const POST_PROCESS_BOUNDS = {
   bloomStrength: { min: 0, max: 2.5 },
   bloomRadius: { min: 0, max: 1.5 },
-  bloomThreshold: { min: 0.85, max: 2.5 },
+  bloomThreshold: { min: 0.85, max: 3.0 },
   vignetteDarkness: { min: 0, max: 0.85 },
   chromaticAberrationAmount: { min: 0, max: 0.01 },
 } as const;
@@ -23,7 +23,7 @@ export const DEFAULT_POST_PROCESS_SETTINGS: PostProcessSettings = {
   bloomEnabled: true,
   bloomStrength: 0.5,
   bloomRadius: 0.4,
-  bloomThreshold: 1.03,
+  bloomThreshold: 1.5,
   vignetteEnabled: true,
   vignetteDarkness: 0.28,
   chromaticAberrationEnabled: true,

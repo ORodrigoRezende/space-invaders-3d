@@ -46,10 +46,11 @@ const CinematicLensShader = {
       vec4 baseSample = texture2D(tDiffuse, vUv);
       vec3 color = baseSample.rgb;
 
-      if (uAberrationEnabled > 0.5 && uAberrationAmount > 0.0) {
+      if (uAberrationEnabled > 0.5 && uAberrationAmount > 0.0 && dist > 0.0001) {
         // Zero aberration at center (dist == 0); smoothly ramps toward screen edges.
+        // Guarding dist > 0.0001 also avoids undefined pow(0.0, 1.85) in GLSL ES.
         float radialEdge = pow(clamp(dist * 1.41421356, 0.0, 1.0), 1.85);
-        vec2 dir = dist > 0.0001 ? centered / dist : vec2(0.0);
+        vec2 dir = centered / dist;
         vec2 offset = dir * (uAberrationAmount * radialEdge);
 
         float r = texture2D(tDiffuse, clamp(vUv + offset, 0.0, 1.0)).r;
@@ -162,6 +163,10 @@ export class PostProcessingPipeline {
     this.settings = clampPostProcessSettings(partial, this.settings);
     this.syncPassSettings();
     return this.settings;
+  }
+
+  public isEnabled(): boolean {
+    return this.settings.enabled;
   }
 
   public getSettings(): PostProcessSettings {

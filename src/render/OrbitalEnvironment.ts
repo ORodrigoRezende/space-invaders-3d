@@ -35,7 +35,7 @@ const SKYBOX_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec3 dir = normalize(vWorldDir);
 
-    // Deep orbital void gradient
+    // Deep orbital void gradient (authored in sRGB-tuned weights, then converted to linear)
     vec3 color = mix(vec3(0.008, 0.012, 0.032), vec3(0.022, 0.042, 0.095), smoothstep(-0.5, 0.65, dir.y));
 
     // Subtle cold orbital nebula band (blue / indigo / faint teal)
@@ -43,22 +43,28 @@ const SKYBOX_FRAGMENT_SHADER = /* glsl */ `
     vec3 nebColor = mix(vec3(0.055, 0.075, 0.22), vec3(0.025, 0.12, 0.20), sin(dir.x * 3.0 + dir.z * 2.0) * 0.5 + 0.5);
     color += nebColor * neb * 0.85;
 
+    // Subtle solar scatter halo around uSunDir
+    float sunAlign = max(dot(dir, normalize(uSunDir)), 0.0);
+    color += vec3(0.95, 0.72, 0.45) * pow(sunAlign, 18.0) * 0.28;
+
+    // Convert base skybox + nebula to linear space before tone mapping / OutputPass
+    color = pow(max(color, vec3(0.0)), vec3(2.2));
+
     // Fine static multi-temperature background starfield
     vec3 cell = floor(dir * 165.0);
     float rnd = hash31(cell);
     if (rnd > 0.992) {
       float brightness = smoothstep(0.992, 0.9999, rnd);
       float temp = hash31(cell + 17.3);
-      vec3 starCol = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.92, 0.78), temp);
-      color += starCol * brightness * 1.45;
+      vec3 starCol = pow(mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.92, 0.78), temp), vec3(2.2));
+      color += starCol * brightness * 0.95;
     }
 
-    // Subtle solar scatter halo around uSunDir
-    float sunAlign = max(dot(dir, normalize(uSunDir)), 0.0);
-    color += vec3(0.95, 0.72, 0.45) * pow(sunAlign, 18.0) * 0.28;
-    color += vec3(1.0, 0.95, 0.86) * pow(sunAlign, 220.0) * 1.25;
+    color += pow(vec3(1.0, 0.95, 0.86), vec3(2.2)) * pow(sunAlign, 220.0) * 1.1;
 
     gl_FragColor = vec4(color, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -131,7 +137,12 @@ const PLANET_FRAGMENT_SHADER = /* glsl */ `
     float rimLit = smoothstep(-0.25, 0.65, ndl);
     color += mix(vec3(0.20, 0.52, 1.0), vec3(0.95, 0.76, 0.48), pow(max(dot(V, -L), 0.0), 2.0)) * fresnel * rimLit * 0.95;
 
+    // Convert sRGB-authored planet shading into linear space before tone mapping / OutputPass
+    color = pow(max(color, vec3(0.0)), vec3(2.2));
+
     gl_FragColor = vec4(color, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -158,8 +169,13 @@ const ATMOSPHERE_FRAGMENT_SHADER = /* glsl */ `
     float intensity = pow(clamp(0.68 - dot(N, -V), 0.0, 1.0), 3.2);
     // BackSide does not flip vertex normals in custom ShaderMaterial, so use dot(N, L).
     float sunFactor = smoothstep(-0.35, 0.55, dot(N, L));
-    vec3 glowColor = mix(vec3(0.16, 0.48, 1.0), vec3(0.98, 0.78, 0.48), pow(max(dot(V, -L), 0.0), 3.0) * 0.6);
-    gl_FragColor = vec4(glowColor * intensity * sunFactor * 1.15, intensity * sunFactor * 0.75);
+    vec3 glowColor = pow(
+      mix(vec3(0.16, 0.48, 1.0), vec3(0.98, 0.78, 0.48), pow(max(dot(V, -L), 0.0), 3.0) * 0.6),
+      vec3(2.2)
+    );
+    gl_FragColor = vec4(glowColor * intensity * sunFactor * 1.05, intensity * sunFactor * 0.75);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -196,11 +212,13 @@ const RING_FRAGMENT_SHADER = /* glsl */ `
     float perpDist = length(toPoint - L * proj);
     float shadow = proj < 0.0 ? smoothstep(uPlanetRadius * 0.94, uPlanetRadius * 1.04, perpDist) : 1.0;
 
-    vec3 baseCol = mix(vec3(0.42, 0.48, 0.60), vec3(0.72, 0.66, 0.58), t);
+    vec3 baseCol = pow(mix(vec3(0.42, 0.48, 0.60), vec3(0.72, 0.66, 0.58), t), vec3(2.2));
     float alpha = bands * edgeFade * cassiniGap * 0.34;
-    vec3 color = baseCol * (0.14 + 0.86 * shadow);
+    vec3 color = baseCol * (0.04 + 0.96 * shadow);
 
     gl_FragColor = vec4(color, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -219,11 +237,16 @@ const CORONA_FRAGMENT_SHADER = /* glsl */ `
     float dist = length(centered);
     float core = exp(-dist * 9.5) * 1.4;
     float halo = exp(-dist * 3.1) * 0.55;
-    vec3 color = mix(vec3(1.0, 0.68, 0.34), vec3(1.0, 0.96, 0.88), clamp(core, 0.0, 1.0));
+    vec3 color = pow(
+      mix(vec3(1.0, 0.68, 0.34), vec3(1.0, 0.96, 0.88), clamp(core, 0.0, 1.0)),
+      vec3(2.2)
+    );
     float alpha = clamp((core + halo) * (1.0 - smoothstep(0.72, 1.0, dist)), 0.0, 1.0);
     // HDR boost concentrated in the inner corona so only the solar core blooms.
-    float hdrBoost = 1.0 + exp(-dist * 8.0) * 1.5;
+    float hdrBoost = 1.0 + exp(-dist * 8.0) * 2.6;
     gl_FragColor = vec4(color * alpha * hdrBoost, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -421,7 +444,7 @@ export class OrbitalEnvironment {
 
     const coreGeo = new THREE.SphereGeometry(4.2, 20, 16);
     const coreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xfff5e0).multiplyScalar(2.2),
+      color: new THREE.Color(0xfff5e0).multiplyScalar(3.2),
       fog: false,
     });
     group.add(new THREE.Mesh(coreGeo, coreMat));
