@@ -7,6 +7,7 @@ import {
 import { ARENA_CONFIG } from '../core/config';
 import { type Vec3, getAimDirectionInto } from '../core/player';
 import type { SceneState } from '../core/sceneState';
+import type { ThreatAssessment } from '../core/threatDetection';
 import type { ProceduralTextures } from './ProceduralTextures';
 
 const RETICLE_DISTANCE = 1.1;
@@ -92,6 +93,133 @@ function createCurvedCanopyGeometry(): THREE.PlaneGeometry {
   return geo;
 }
 
+function createRoundedPanelGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  cornerRadius: number,
+): THREE.BufferGeometry {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const r = Math.min(cornerRadius, hw, hh);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.003,
+    bevelSize: 0.003,
+    bevelSegments: 2,
+  });
+  geo.center();
+  return geo;
+}
+
+function createMfdDisplayTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    ctx.fillStyle = '#04101d';
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Subtle scanline grid
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 1;
+    for (let x = 16; x < 256; x += 24) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 128);
+      ctx.stroke();
+    }
+    for (let y = 16; y < 128; y += 20) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
+      ctx.stroke();
+    }
+
+    // Tactical border frame
+    ctx.strokeStyle = 'rgba(56, 248, 255, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(6, 6, 244, 116);
+
+    // Orbital radar rings (left side)
+    const cx = 66;
+    const cy = 64;
+    ctx.strokeStyle = 'rgba(56, 248, 255, 0.45)';
+    ctx.lineWidth = 1.5;
+    for (const r of [16, 30, 44]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(56, 248, 255, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 48, cy);
+    ctx.lineTo(cx + 48, cy);
+    ctx.moveTo(cx, cy - 48);
+    ctx.lineTo(cx, cy + 48);
+    ctx.stroke();
+
+    // Synthetic radar contacts
+    ctx.fillStyle = '#38f8ff';
+    const blips = [
+      [cx - 14, cy - 18],
+      [cx + 18, cy - 12],
+      [cx + 6, cy - 26],
+      [cx - 24, cy + 4],
+    ];
+    for (const [bx, by] of blips) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Telemetry bars & artificial horizon (right side)
+    ctx.strokeStyle = 'rgba(56, 248, 255, 0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(132, 38);
+    ctx.lineTo(176, 38);
+    ctx.moveTo(192, 38);
+    ctx.lineTo(234, 38);
+    ctx.stroke();
+
+    const bars = [0.78, 0.56, 0.9, 0.42, 0.66];
+    for (let i = 0; i < bars.length; i++) {
+      const y = 56 + i * 12;
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.24)';
+      ctx.fillRect(132, y, 102, 7);
+      ctx.fillStyle = i === 2 ? '#38f8ff' : '#0ea5e9';
+      ctx.fillRect(132, y, Math.round(102 * bars[i]), 7);
+    }
+
+    ctx.fillStyle = 'rgba(148, 232, 255, 0.85)';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('ORBITAL RADAR', 132, 26);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class CockpitRig {
   private readonly rootGroup: THREE.Group;
   private readonly chassisGroup: THREE.Group;
@@ -100,19 +228,23 @@ export class CockpitRig {
   private readonly trimMaterial: THREE.MeshStandardMaterial;
   private readonly canopyMaterial: THREE.MeshStandardMaterial;
   private readonly canopyEdgeTexture: THREE.DataTexture;
+  private readonly mfdTexture: THREE.CanvasTexture;
 
   private readonly hullPipMaterials: THREE.MeshStandardMaterial[] = [];
+  private readonly threatArcMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly capacitorFillMesh: THREE.Mesh;
   private readonly capacitorFillMaterial: THREE.MeshStandardMaterial;
   private readonly beaconMaterial: THREE.MeshStandardMaterial;
 
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly ownedTextures: THREE.Texture[] = [];
 
   private readonly cyanTrimColor = new THREE.Color(0x38bdf8);
   private readonly cyanTrimEmissive = new THREE.Color(0x0ea5e9);
   private readonly crimsonColor = new THREE.Color(0xff3b5c);
   private readonly crimsonEmissive = new THREE.Color(0xf43f5e);
+  private readonly threatRedColor = new THREE.Color(0xff2a3c);
   private readonly amberColor = new THREE.Color(0xf59e0b);
   private readonly healthyHullColor = new THREE.Color(0x10b981);
   private readonly healthyHullEmissive = new THREE.Color(0x22d3ee);
@@ -147,42 +279,55 @@ export class CockpitRig {
     this.rootGroup.add(this.chassisGroup);
 
     const dashMat = new THREE.MeshStandardMaterial({
-      color: 0x161f30,
-      emissive: 0x050a14,
-      emissiveIntensity: 0.12,
-      roughness: 0.82,
-      metalness: 0.14,
+      color: 0x151e2d,
+      emissive: 0x040912,
+      emissiveIntensity: 0.14,
+      roughness: 0.68,
+      metalness: 0.24,
       normalMap: proceduralTextures.cockpitNormal,
-      normalScale: new THREE.Vector2(0.55, 0.55),
+      normalScale: new THREE.Vector2(0.28, 0.28),
       roughnessMap: proceduralTextures.cockpitRoughness,
-      envMapIntensity: 0.55,
+      envMapIntensity: 0.65,
     });
 
     const strutMat = new THREE.MeshStandardMaterial({
-      color: 0x243146,
+      color: 0x26354a,
       emissive: 0x070d1a,
       emissiveIntensity: 0.12,
-      roughness: 0.64,
-      metalness: 0.45,
+      roughness: 0.42,
+      metalness: 0.62,
       normalMap: proceduralTextures.cockpitNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.24, 0.24),
       roughnessMap: proceduralTextures.hullRoughness,
       metalnessMap: proceduralTextures.hullMetalness,
-      envMapIntensity: 0.65,
+      envMapIntensity: 0.78,
     });
 
     this.trimMaterial = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.55,
-      roughness: 0.55,
-      metalness: 0.25,
+      emissiveIntensity: 0.6,
+      roughness: 0.35,
+      metalness: 0.22,
       envMapIntensity: 0.55,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.88,
     });
 
-    this.ownedMaterials.push(dashMat, strutMat, this.trimMaterial);
+    this.mfdTexture = createMfdDisplayTexture();
+    this.ownedTextures.push(this.mfdTexture);
+    const mfdScreenMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.mfdTexture,
+      emissive: 0x38bdf8,
+      emissiveMap: this.mfdTexture,
+      emissiveIntensity: 0.95,
+      roughness: 0.18,
+      metalness: 0.15,
+      envMapIntensity: 0.8,
+    });
+
+    this.ownedMaterials.push(dashMat, strutMat, this.trimMaterial, mfdScreenMaterial);
 
     const modelClone = cockpitPrototype.clone(true);
     modelClone.name = 'cockpit-glb-model';
@@ -192,7 +337,11 @@ export class CockpitRig {
         return;
       }
       const partName = mesh.name || (mesh.material as THREE.Material)?.name || '';
-      if (partName.includes('trim')) {
+      if (partName.includes('screen')) {
+        mesh.material = mfdScreenMaterial;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      } else if (partName.includes('trim')) {
         mesh.material = this.trimMaterial;
         mesh.castShadow = false;
         mesh.receiveShadow = false;
@@ -271,14 +420,14 @@ export class CockpitRig {
     });
     this.ownedMaterials.push(housingMat, trackMat);
 
-    // 1. Hull Integrity / Lives LED Pips (3 segments, left-center dash)
+    // 1. Hull Integrity / Lives LED Pips (3 segments, rounded bezel on curved left dash)
     const hullPanel = new THREE.Group();
     hullPanel.name = 'indicator-hull-pips';
-    hullPanel.position.set(-0.29, -0.405, -0.825);
-    hullPanel.rotation.set(0.36, 0.14, 0);
+    hullPanel.position.set(-0.31, -0.415, -0.822);
+    hullPanel.rotation.set(0.32, 0.16, -0.02);
 
-    const hullHousingGeo = new THREE.BoxGeometry(0.175, 0.025, 0.028);
-    const hullPipGeo = new THREE.BoxGeometry(0.044, 0.013, 0.012);
+    const hullHousingGeo = createRoundedPanelGeometry(0.18, 0.026, 0.02, 0.008);
+    const hullPipGeo = createRoundedPanelGeometry(0.044, 0.012, 0.008, 0.004);
     this.ownedGeometries.push(hullHousingGeo, hullPipGeo);
 
     const hullHousing = new THREE.Mesh(hullHousingGeo, housingMat);
@@ -301,15 +450,15 @@ export class CockpitRig {
     }
     group.add(hullPanel);
 
-    // 2. Weapon Capacitor / Fire-Ready Charge Bar (center dash lip)
+    // 2. Weapon Capacitor / Fire-Ready Charge Bar (center curved dash lip)
     const capPanel = new THREE.Group();
     capPanel.name = 'indicator-weapon-capacitor';
-    capPanel.position.set(0, -0.418, -0.812);
-    capPanel.rotation.set(0.36, 0, 0);
+    capPanel.position.set(0, -0.428, -0.818);
+    capPanel.rotation.set(0.32, 0, 0);
 
-    const capHousingGeo = new THREE.BoxGeometry(0.24, 0.022, 0.024);
-    const capTrackGeo = new THREE.BoxGeometry(0.21, 0.011, 0.008);
-    const capFillGeo = new THREE.BoxGeometry(0.21, 0.011, 0.01);
+    const capHousingGeo = createRoundedPanelGeometry(0.245, 0.024, 0.018, 0.009);
+    const capTrackGeo = createRoundedPanelGeometry(0.21, 0.01, 0.006, 0.003);
+    const capFillGeo = new THREE.BoxGeometry(0.21, 0.01, 0.008);
     // Anchor left edge at x = 0 so scale.x grows cleanly left-to-right without allocations.
     capFillGeo.translate(0.105, 0, 0);
     this.ownedGeometries.push(capHousingGeo, capTrackGeo, capFillGeo);
@@ -332,16 +481,16 @@ export class CockpitRig {
     capPanel.add(capHousing, capTrack, capacitorFillMesh);
     group.add(capPanel);
 
-    // 3. Breach Proximity Beacon (right-center dash)
+    // 3. Breach Proximity Beacon (rounded bezel on curved right dash)
     const beaconPanel = new THREE.Group();
     beaconPanel.name = 'indicator-breach-beacon';
-    beaconPanel.position.set(0.29, -0.405, -0.825);
-    beaconPanel.rotation.set(0.36, -0.14, 0);
+    beaconPanel.position.set(0.31, -0.415, -0.822);
+    beaconPanel.rotation.set(0.32, -0.16, 0.02);
 
-    const beaconHousingGeo = new THREE.BoxGeometry(0.135, 0.025, 0.028);
-    const beaconCoreGeo = new THREE.CylinderGeometry(0.012, 0.014, 0.016, 8);
+    const beaconHousingGeo = createRoundedPanelGeometry(0.14, 0.026, 0.02, 0.008);
+    const beaconCoreGeo = new THREE.CylinderGeometry(0.011, 0.013, 0.014, 12);
     beaconCoreGeo.rotateX(Math.PI / 2);
-    const beaconWingGeo = new THREE.BoxGeometry(0.032, 0.008, 0.01);
+    const beaconWingGeo = createRoundedPanelGeometry(0.032, 0.008, 0.008, 0.003);
     this.ownedGeometries.push(beaconHousingGeo, beaconCoreGeo, beaconWingGeo);
 
     const beaconHousing = new THREE.Mesh(beaconHousingGeo, housingMat);
@@ -363,6 +512,42 @@ export class CockpitRig {
 
     beaconPanel.add(beaconHousing, beaconCore, leftWing, rightWing);
     group.add(beaconPanel);
+
+    // 4. Diegetic 3-segment curved incoming-threat arc mounted above center combiner
+    const threatArcGroup = new THREE.Group();
+    threatArcGroup.name = 'indicator-threat-arc';
+    threatArcGroup.position.set(0, -0.495, -0.835);
+
+    const arcConfigs = [
+      { name: 'threat-arc-right', startAngle: Math.PI * 0.16, span: Math.PI * 0.18 },
+      { name: 'threat-arc-center', startAngle: Math.PI * 0.41, span: Math.PI * 0.18 },
+      { name: 'threat-arc-left', startAngle: Math.PI * 0.66, span: Math.PI * 0.18 },
+    ];
+    for (let i = 0; i < arcConfigs.length; i++) {
+      const cfg = arcConfigs[i];
+      const arcGeo = new THREE.TorusGeometry(0.185, 0.0045, 8, 20, cfg.span);
+      this.ownedGeometries.push(arcGeo);
+
+      const arcMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.22,
+        roughness: 0.25,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      });
+      this.ownedMaterials.push(arcMat);
+      this.threatArcMaterials.push(arcMat);
+
+      const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+      arcMesh.name = cfg.name;
+      arcMesh.rotation.z = cfg.startAngle;
+      arcMesh.renderOrder = 3;
+      threatArcGroup.add(arcMesh);
+    }
+    group.add(threatArcGroup);
 
     return {
       group,
@@ -430,13 +615,21 @@ export class CockpitRig {
     this.canopyMaterial.emissiveIntensity = 0;
     this.trimMaterial.color.copy(this.cyanTrimColor);
     this.trimMaterial.emissive.copy(this.cyanTrimEmissive);
-    this.trimMaterial.emissiveIntensity = 0.55;
+    this.trimMaterial.emissiveIntensity = 0.6;
+    for (let i = 0; i < this.threatArcMaterials.length; i++) {
+      const mat = this.threatArcMaterials[i];
+      mat.color.copy(this.cyanTrimColor);
+      mat.emissive.copy(this.cyanTrimEmissive);
+      mat.emissiveIntensity = 0.22;
+      mat.opacity = 0.24;
+    }
   }
 
   public sync(
     state: Readonly<SceneState>,
     offsets: Readonly<CameraFeelOffsets>,
     dt: number,
+    threat?: Readonly<ThreatAssessment>,
   ): void {
     if (this.disposed) {
       return;
@@ -554,6 +747,32 @@ export class CockpitRig {
       this.beaconMaterial.emissiveIntensity = 0.28;
     }
 
+    // 4b. Diegetic 3-segment curved incoming-threat arc (indices: 0=right, 1=center, 2=left)
+    const hasThreat = Boolean(threat && threat.hasDirectThreat && state.phase === 'playing');
+    const threatPulse = hasThreat
+      ? 0.6 + 0.4 * Math.sin(state.elapsedTime * (10 + (threat?.maxUrgency ?? 0) * 14))
+      : 0;
+    for (let i = 0; i < this.threatArcMaterials.length; i++) {
+      const mat = this.threatArcMaterials[i];
+      if (!hasThreat || !threat) {
+        mat.color.copy(this.cyanTrimColor);
+        mat.emissive.copy(this.cyanTrimEmissive);
+        mat.emissiveIntensity = 0.22;
+        mat.opacity = 0.24;
+        continue;
+      }
+      const isPrimary =
+        (i === 0 && threat.primarySide === 'right') ||
+        (i === 1 && threat.primarySide === 'center') ||
+        (i === 2 && threat.primarySide === 'left');
+      const segmentUrgency = isPrimary ? threat.maxUrgency : threat.maxUrgency * 0.42;
+      this.scratchColor.copy(this.amberColor).lerp(this.threatRedColor, Math.min(1, segmentUrgency * 1.25));
+      mat.color.copy(this.scratchColor);
+      mat.emissive.copy(this.scratchColor);
+      mat.emissiveIntensity = (isPrimary ? 1.55 : 0.7) * (0.65 + threatPulse * 0.75) * (0.7 + threat.maxUrgency * 0.55);
+      mat.opacity = isPrimary ? 0.95 : 0.55;
+    }
+
     // 5. 2B Aim & Crosshair Integrity: counter-rotate & compensate positional shake
     // so the holographic reticle always aligns with getAimDirection(player.yaw, player.pitch).
     const trueAim = getAimDirectionInto(state.camera.yaw, state.camera.pitch, this.scratchAimDir);
@@ -598,6 +817,11 @@ export class CockpitRig {
 
     this.rootGroup.removeFromParent();
     this.canopyEdgeTexture.dispose();
+
+    for (let i = 0; i < this.ownedTextures.length; i++) {
+      this.ownedTextures[i].dispose();
+    }
+    this.ownedTextures.length = 0;
 
     for (let i = 0; i < this.ownedGeometries.length; i++) {
       this.ownedGeometries[i].dispose();

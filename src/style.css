@@ -73,6 +73,44 @@ canvas {
   text-shadow: 0 0 16px rgba(56, 248, 255, 0.7);
 }
 
+.threat-warning {
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 92, 68, 0.85);
+  background: rgba(38, 6, 12, 0.76);
+  color: #ffd7cc;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  text-shadow: 0 0 10px rgba(255, 62, 76, 0.8);
+  box-shadow: 0 0 18px rgba(255, 42, 60, 0.35);
+  pointer-events: none;
+}
+
+.threat-warning.is-critical {
+  border-color: #ff2a3c;
+  background: rgba(96, 8, 20, 0.86);
+  color: #ffffff;
+  box-shadow: 0 0 26px rgba(255, 42, 60, 0.65);
+  animation: threatPulse 0.34s ease-in-out infinite alternate;
+}
+
+@keyframes threatPulse {
+  from {
+    opacity: 0.82;
+    transform: translateX(-50%) scale(1);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.05);
+  }
+}
+
 .overlay-panel {
   position: absolute;
   inset: 0;

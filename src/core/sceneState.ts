@@ -175,6 +175,7 @@ export function stepSceneState(
     dt,
     state.player.y,
     rng,
+    state.events,
   );
 
   if (input.fireRequested) {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getInvaderRowPalette } from '../core/assetCatalog';
 import type { Invader } from '../core/invaders';
 import type { Projectile } from '../core/projectiles';
+import { type ThreatAssessment, isProjectileThreatening } from '../core/threatDetection';
 import {
   type MutableTrailAccumulatorStep,
   VFX_POOL_LIMITS,
@@ -15,6 +16,7 @@ import {
 
 const PLAYER_TRAIL_COLOR_HEX = 0x38f8ff;
 const ENEMY_TRAIL_COLOR_HEX = 0xa3e635;
+const ENEMY_THREAT_TRAIL_COLOR_HEX = 0xff3b4e;
 const FLASH_CORE_HEX = 0xfff7cc;
 
 const HIDDEN_Y = -100;
@@ -590,6 +592,7 @@ export class VfxSystem {
     vy: number,
     vz: number,
     isPlayer: boolean,
+    isThreat = false,
   ): void {
     const idx = this.projTrailCursor;
     this.projTrailCursor = (this.projTrailCursor + 1) % VFX_POOL_LIMITS.projectileTrails;
@@ -606,10 +609,16 @@ export class VfxSystem {
 
     this.projTrailLife[idx] = VFX_TIMING_CONFIG.projectileTrailDuration;
     this.projTrailMaxLife[idx] = VFX_TIMING_CONFIG.projectileTrailDuration;
-    this.projTrailScale[p2] = isPlayer ? 1.15 : 0.95; // length
-    this.projTrailScale[p2 + 1] = isPlayer ? 0.95 : 1.05; // thickness
+    this.projTrailScale[p2] = isPlayer ? 1.15 : isThreat ? 1.38 : 0.95; // length
+    this.projTrailScale[p2 + 1] = isPlayer ? 0.95 : isThreat ? 1.4 : 1.05; // thickness
 
-    this.scratchColor.setHex(isPlayer ? PLAYER_TRAIL_COLOR_HEX : ENEMY_TRAIL_COLOR_HEX);
+    this.scratchColor.setHex(
+      isPlayer
+        ? PLAYER_TRAIL_COLOR_HEX
+        : isThreat
+          ? ENEMY_THREAT_TRAIL_COLOR_HEX
+          : ENEMY_TRAIL_COLOR_HEX,
+    );
     this.projTrailColorRgb[p3] = this.scratchColor.r;
     this.projTrailColorRgb[p3 + 1] = this.scratchColor.g;
     this.projTrailColorRgb[p3 + 2] = this.scratchColor.b;
@@ -641,6 +650,7 @@ export class VfxSystem {
     dt: number,
     projectiles: readonly Projectile[],
     invaders: readonly Invader[],
+    threat?: Readonly<ThreatAssessment>,
   ): void {
     if (this.disposed || !Number.isFinite(dt) || dt <= 0) {
       return;
@@ -668,6 +678,7 @@ export class VfxSystem {
             continue;
           }
           const isPlayer = p.owner === 'player';
+          const isThreat = !isPlayer && threat ? isProjectileThreatening(threat, p.id) : false;
           for (let s = 0; s < steps; s++) {
             const backTime = s * projInterval * 0.45;
             this.emitProjectileTrail(
@@ -678,6 +689,7 @@ export class VfxSystem {
               p.vy,
               p.vz,
               isPlayer,
+              isThreat,
             );
           }
         }

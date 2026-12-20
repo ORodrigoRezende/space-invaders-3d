@@ -52,8 +52,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const OUTPUT_DIR = path.resolve(__dirname, '../public/assets/models');
 
-const INVADER_TARGET_RADIUS = 0.80;
-const INVADER_MAX_ALLOWED_RADIUS = 0.85;
+const INVADER_TARGET_RADIUS = 1.10;
+const INVADER_MAX_ALLOWED_RADIUS = 1.12;
 
 function createSeededRng(seed) {
   let state = seed >>> 0;
@@ -196,8 +196,21 @@ function buildCommander() {
   addSymmetryPair(group, sponsonGeo, primaryMat, 'hull_primary', 0.84, 0.02, -0.04, 0, 0, -0.18);
 
   // Forward armored mandibles / prow cannons
-  const mandibleGeo = new THREE.BoxGeometry(0.16, 0.18, 0.48);
-  addSymmetryPair(group, mandibleGeo, accentMat, 'hull_accent', 0.52, -0.14, 0.44, 0.08, 0, 0);
+  const mandibleGeo = new THREE.BoxGeometry(0.16, 0.18, 0.52);
+  addSymmetryPair(group, mandibleGeo, accentMat, 'hull_accent', 0.52, -0.14, 0.46, 0.06, 0, 0);
+
+  // Twin glowing cannon muzzle collars (+Z)
+  const muzzleGeo = new THREE.CylinderGeometry(0.055, 0.075, 0.08, 10);
+  muzzleGeo.rotateX(Math.PI / 2);
+  addSymmetryPair(group, muzzleGeo, visorMat, 'emissive_visor', 0.52, -0.14, 0.72);
+
+  // Forward armored chest plate
+  const chestGeo = new THREE.BoxGeometry(0.84, 0.12, 0.18);
+  const chest = new THREE.Mesh(chestGeo, accentMat);
+  chest.name = 'hull_accent';
+  chest.position.set(0, -0.06, 0.39);
+  chest.rotation.x = 0.28;
+  group.add(chest);
 
   // Ventral armored keel
   const keelGeo = new THREE.BoxGeometry(0.74, 0.16, 0.66);
@@ -269,9 +282,18 @@ function buildHeavy() {
   group.add(cowl);
 
   // Forward heavy cannon barrels (+Z)
-  const barrelGeo = new THREE.CylinderGeometry(0.065, 0.08, 0.42, 10);
+  const barrelGeo = new THREE.CylinderGeometry(0.065, 0.085, 0.46, 10);
   barrelGeo.rotateX(Math.PI / 2);
-  addSymmetryPair(group, barrelGeo, accentMat, 'hull_accent', 0.56, -0.1, 0.56);
+  addSymmetryPair(group, barrelGeo, accentMat, 'hull_accent', 0.56, -0.1, 0.58);
+
+  // Glowing muzzle tips (+Z)
+  const tipGeo = new THREE.CylinderGeometry(0.052, 0.068, 0.07, 10);
+  tipGeo.rotateX(Math.PI / 2);
+  addSymmetryPair(group, tipGeo, visorMat, 'emissive_visor', 0.56, -0.1, 0.82);
+
+  // Twin forward armored nose plates
+  const plateGeo = new THREE.BoxGeometry(0.32, 0.16, 0.14);
+  addSymmetryPair(group, plateGeo, accentMat, 'hull_accent', 0.56, 0.2, 0.47, 0.24, 0, 0);
 
   // Side armored winglet fins
   const wingletGeo = new THREE.BoxGeometry(0.24, 0.12, 0.58);
@@ -347,9 +369,21 @@ function buildStriker() {
   rightWing.position.set(0.56, -0.04, 0.04);
   group.add(rightWing);
 
-  // Wingtip blaster pods
-  const tipGeo = new THREE.BoxGeometry(0.12, 0.24, 0.62);
-  addSymmetryPair(group, tipGeo, accentMat, 'hull_accent', 0.94, -0.12, 0.08);
+  // Wingtip blaster pods & glowing forward tips
+  const tipGeo = new THREE.BoxGeometry(0.12, 0.24, 0.64);
+  addSymmetryPair(group, tipGeo, accentMat, 'hull_accent', 0.94, -0.12, 0.1);
+
+  const blasterTipGeo = new THREE.CylinderGeometry(0.042, 0.056, 0.1, 8);
+  blasterTipGeo.rotateX(Math.PI / 2);
+  addSymmetryPair(group, blasterTipGeo, visorMat, 'emissive_visor', 0.94, -0.12, 0.44);
+
+  // Swept forward nose armor fairing
+  const noseFairingGeo = new THREE.BoxGeometry(0.46, 0.09, 0.26);
+  const noseFairing = new THREE.Mesh(noseFairingGeo, accentMat);
+  noseFairing.name = 'hull_accent';
+  noseFairing.position.set(0, -0.08, 0.46);
+  noseFairing.rotation.x = 0.22;
+  group.add(noseFairing);
 
   // Dorsal stabilizer fin
   const finGeo = new THREE.BoxGeometry(0.1, 0.32, 0.52);
@@ -410,12 +444,17 @@ function buildScout() {
   addSymmetryPair(group, wingGeo, accentMat, 'hull_accent', 0.52, -0.14, -0.02, 0, 0.18, -0.36);
 
   // Forward nose sensor spike (+Z)
-  const noseGeo = new THREE.ConeGeometry(0.14, 0.36, 6);
+  const noseGeo = new THREE.ConeGeometry(0.14, 0.38, 6);
   noseGeo.rotateX(Math.PI / 2);
   const nose = new THREE.Mesh(noseGeo, accentMat);
   nose.name = 'hull_accent';
-  nose.position.set(0, -0.04, 0.48);
+  nose.position.set(0, -0.04, 0.5);
   group.add(nose);
+
+  // Twin wingtip strobe beacons (+Z)
+  const strobeGeo = new THREE.CylinderGeometry(0.036, 0.048, 0.12, 8);
+  strobeGeo.rotateX(Math.PI / 2);
+  addSymmetryPair(group, strobeGeo, visorMat, 'emissive_visor', 0.78, 0.22, 0.16);
 
   // Intense cyclops sensor bar (+Z)
   const visorGeo = new THREE.BoxGeometry(0.42, 0.09, 0.12);
@@ -560,61 +599,300 @@ function buildBarrierAsteroid() {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Cockpit Frame (Outside central sightline |x| < 0.40 && |y| < 0.36)
+// 6. Cockpit Frame (Curved Bubble Canopy, Outside |x| < 0.40 && |y| < 0.36)
 // ---------------------------------------------------------------------------
+function makeNormalizedUv(geo, scale = 1.0) {
+  const uv = geo.getAttribute('uv');
+  if (uv) {
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * scale, uv.getY(i) * scale);
+    }
+    uv.needsUpdate = true;
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeRoundedRectShape(width, height, radius) {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const r = Math.min(radius, hw, hh);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return shape;
+}
+
+function buildEllipticalTubeGeometry(points, tubularSegments, radialSegments, halfY, halfZ) {
+  const curve = new THREE.CatmullRomCurve3(
+    points.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+    false,
+    'catmullrom',
+    0.5,
+  );
+  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  const pt = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const side = new THREE.Vector3();
+  const localUp = new THREE.Vector3();
+
+  for (let i = 0; i <= tubularSegments; i++) {
+    const u = i / tubularSegments;
+    curve.getPointAt(u, pt);
+    const tangent = frames.tangents[i];
+    side.crossVectors(tangent, up);
+    if (side.lengthSq() < 1e-6) {
+      side.set(1, 0, 0);
+    } else {
+      side.normalize();
+    }
+    localUp.crossVectors(side, tangent).normalize();
+
+    for (let j = 0; j <= radialSegments; j++) {
+      const v = j / radialSegments;
+      const theta = v * Math.PI * 2;
+      const cos = Math.cos(theta);
+      const sin = Math.sin(theta);
+
+      const vx = pt.x + side.x * cos * halfZ + localUp.x * sin * halfY;
+      const vy = pt.y + side.y * cos * halfZ + localUp.y * sin * halfY;
+      const vz = pt.z + side.z * cos * halfZ + localUp.z * sin * halfY;
+      positions.push(vx, vy, vz);
+      uvs.push(u * 2.5, v);
+    }
+  }
+
+  const stride = radialSegments + 1;
+  for (let i = 0; i < tubularSegments; i++) {
+    for (let j = 0; j < radialSegments; j++) {
+      const a = i * stride + j;
+      const b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1);
+      const d = i * stride + (j + 1);
+      indices.push(a, b, d);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildCockpitFrame() {
   const group = new THREE.Group();
   group.name = 'cockpit_frame';
 
-  const dashMat = makeMaterial('cockpit_dash', 0x111827, 0.28, 0.65);
-  const strutMat = makeMaterial('cockpit_strut', 0x1e293b, 0.85, 0.32);
-  const trimMat = makeMaterial('cockpit_trim', 0x38bdf8, 0.25, 0.25, 0x0ea5e9, 0.85);
+  const dashMat = makeMaterial('cockpit_dash', 0x111827, 0.25, 0.58);
+  const strutMat = makeMaterial('cockpit_strut', 0x1e293b, 0.82, 0.30);
+  const trimMat = makeMaterial('cockpit_trim', 0x38bdf8, 0.22, 0.22, 0x0ea5e9, 0.90);
+  const screenMat = makeMaterial('cockpit_screen', 0x071a2b, 0.15, 0.20, 0x0ea5e9, 0.65);
 
-  // Main angled lower tactical console dash (safely below y = -0.44)
-  const dashBaseGeo = new THREE.BoxGeometry(1.9, 0.18, 0.42);
-  const dashBase = new THREE.Mesh(dashBaseGeo, dashMat);
-  dashBase.name = 'cockpit_dash';
-  dashBase.position.set(0, -0.55, -0.92);
-  dashBase.rotation.x = 0.22;
-  group.add(dashBase);
+  // 1. Continuous curved bubble canopy arch (A-pillars -> arched roof bow)
+  const mainArchCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(-1.08, -0.58, -0.66),
+      new THREE.Vector3(-1.02, -0.18, -0.90),
+      new THREE.Vector3(-0.92, 0.22, -0.96),
+      new THREE.Vector3(-0.62, 0.46, -0.95),
+      new THREE.Vector3(0, 0.515, -0.93),
+      new THREE.Vector3(0.62, 0.46, -0.95),
+      new THREE.Vector3(0.92, 0.22, -0.96),
+      new THREE.Vector3(1.02, -0.18, -0.90),
+      new THREE.Vector3(1.08, -0.58, -0.66),
+    ],
+    false,
+    'catmullrom',
+    0.5,
+  );
+  const mainArchGeo = makeNormalizedUv(new THREE.TubeGeometry(mainArchCurve, 56, 0.036, 14, false), 1.5);
+  const mainArch = new THREE.Mesh(mainArchGeo, strutMat);
+  mainArch.name = 'cockpit_strut';
+  group.add(mainArch);
 
-  // Center recessed HUD projector cowl on lower dash
-  const cowlGeo = new THREE.BoxGeometry(0.64, 0.07, 0.24);
-  const cowl = new THREE.Mesh(cowlGeo, strutMat);
-  cowl.name = 'cockpit_dash';
-  cowl.position.set(0, -0.47, -0.86);
-  cowl.rotation.x = 0.14;
-  group.add(cowl);
+  // 2. Secondary outer structural canopy rib for depth
+  const outerRibCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(-1.14, -0.58, -0.62),
+      new THREE.Vector3(-1.08, -0.17, -0.87),
+      new THREE.Vector3(-0.97, 0.25, -0.94),
+      new THREE.Vector3(-0.66, 0.505, -0.93),
+      new THREE.Vector3(0, 0.562, -0.91),
+      new THREE.Vector3(0.66, 0.505, -0.93),
+      new THREE.Vector3(0.97, 0.25, -0.94),
+      new THREE.Vector3(1.08, -0.17, -0.87),
+      new THREE.Vector3(1.14, -0.58, -0.62),
+    ],
+    false,
+    'catmullrom',
+    0.5,
+  );
+  const outerRibGeo = makeNormalizedUv(new THREE.TubeGeometry(outerRibCurve, 48, 0.02, 10, false), 1.2);
+  const outerRib = new THREE.Mesh(outerRibGeo, dashMat);
+  outerRib.name = 'cockpit_dash';
+  group.add(outerRib);
 
-  // Side wing instrument consoles
-  const sideWingGeo = new THREE.BoxGeometry(0.46, 0.14, 0.34);
-  addSymmetryPair(group, sideWingGeo, dashMat, 'cockpit_dash', 0.72, -0.47, -0.89, 0.18, -0.22, -0.14);
+  // 3. Inner curved cyan optical accent strip following the bubble canopy arch
+  const innerTrimCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(-0.99, -0.44, -0.77),
+      new THREE.Vector3(-0.96, -0.13, -0.895),
+      new THREE.Vector3(-0.86, 0.20, -0.945),
+      new THREE.Vector3(-0.58, 0.425, -0.932),
+      new THREE.Vector3(0, 0.478, -0.912),
+      new THREE.Vector3(0.58, 0.425, -0.932),
+      new THREE.Vector3(0.86, 0.20, -0.945),
+      new THREE.Vector3(0.96, -0.13, -0.895),
+      new THREE.Vector3(0.99, -0.44, -0.77),
+    ],
+    false,
+    'catmullrom',
+    0.5,
+  );
+  const innerTrimGeo = new THREE.TubeGeometry(innerTrimCurve, 56, 0.007, 8, false);
+  const innerTrim = new THREE.Mesh(innerTrimGeo, trimMat);
+  innerTrim.name = 'cockpit_trim';
+  group.add(innerTrim);
 
-  // Lateral canopy A-pillar struts (outside |x| >= 0.88)
-  const strutGeo = new THREE.BoxGeometry(0.055, 1.32, 0.075);
-  addSymmetryPair(group, strutGeo, strutMat, 'cockpit_strut', 1.0, 0.04, -0.95, 0.06, 0, 0.22);
+  // 4. Sculpted horseshoe glare-shield coaming (sweeping wrap-around profile cradling wing MFDs)
+  const glareTopGeo = buildEllipticalTubeGeometry(
+    [
+      [-1.14, -0.40, -0.66],
+      [-0.86, -0.405, -0.84],
+      [-0.50, -0.435, -0.90],
+      [0.0, -0.458, -0.91],
+      [0.50, -0.435, -0.90],
+      [0.86, -0.405, -0.84],
+      [1.14, -0.40, -0.66],
+    ],
+    48,
+    14,
+    0.042,
+    0.098,
+  );
+  const glareTop = new THREE.Mesh(glareTopGeo, dashMat);
+  glareTop.name = 'cockpit_dash';
+  group.add(glareTop);
 
-  // Reinforced strut gussets near dash junction
-  const gussetGeo = new THREE.BoxGeometry(0.11, 0.28, 0.12);
-  addSymmetryPair(group, gussetGeo, strutMat, 'cockpit_strut', 0.92, -0.42, -0.93, 0.1, 0, 0.22);
+  // 5. Continuous lower console apron sealing smoothly below viewport
+  const dashApronGeo = buildEllipticalTubeGeometry(
+    [
+      [-1.18, -0.54, -0.60],
+      [-0.88, -0.53, -0.78],
+      [-0.48, -0.56, -0.85],
+      [0.0, -0.585, -0.86],
+      [0.48, -0.56, -0.85],
+      [0.88, -0.53, -0.78],
+      [1.18, -0.54, -0.60],
+    ],
+    40,
+    12,
+    0.11,
+    0.165,
+  );
+  const dashApron = new THREE.Mesh(dashApronGeo, dashMat);
+  dashApron.name = 'cockpit_dash';
+  group.add(dashApron);
 
-  // Upper peripheral canopy brow frame (safely above y = +0.52)
-  const browGeo = new THREE.BoxGeometry(1.72, 0.065, 0.12);
-  const brow = new THREE.Mesh(browGeo, strutMat);
-  brow.name = 'cockpit_strut';
-  brow.position.set(0, 0.59, -0.96);
-  brow.rotation.x = -0.18;
-  group.add(brow);
+  // 6. Horseshoe glare-shield cyan trim lip facing pilot
+  const dashLipTrimCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(-1.02, -0.37, -0.73),
+      new THREE.Vector3(-0.78, -0.378, -0.84),
+      new THREE.Vector3(-0.46, -0.412, -0.855),
+      new THREE.Vector3(0.0, -0.432, -0.865),
+      new THREE.Vector3(0.46, -0.412, -0.855),
+      new THREE.Vector3(0.78, -0.378, -0.84),
+      new THREE.Vector3(1.02, -0.37, -0.73),
+    ],
+    false,
+    'catmullrom',
+    0.5,
+  );
+  const dashLipTrimGeo = new THREE.TubeGeometry(dashLipTrimCurve, 48, 0.0055, 8, false);
+  const dashLipTrim = new THREE.Mesh(dashLipTrimGeo, trimMat);
+  dashLipTrim.name = 'cockpit_trim';
+  group.add(dashLipTrim);
 
-  // Tactical cyan trim accent strips on dash lip & inner struts
-  const dashTrimGeo = new THREE.BoxGeometry(1.42, 0.014, 0.02);
-  const dashTrim = new THREE.Mesh(dashTrimGeo, trimMat);
-  dashTrim.name = 'cockpit_trim';
-  dashTrim.position.set(0, -0.435, -0.81);
-  group.add(dashTrim);
+  // 7. Central beveled HUD combiner projector collar
+  const combinerShape = makeRoundedRectShape(0.48, 0.06, 0.024);
+  const combinerGeo = new THREE.ExtrudeGeometry(combinerShape, {
+    depth: 0.14,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.012,
+    bevelSegments: 3,
+  });
+  combinerGeo.center();
+  makeNormalizedUv(combinerGeo, 1.4);
+  const combiner = new THREE.Mesh(combinerGeo, strutMat);
+  combiner.name = 'cockpit_strut';
+  combiner.position.set(0, -0.48, -0.84);
+  combiner.rotation.x = 0.24;
+  group.add(combiner);
 
-  const strutTrimGeo = new THREE.BoxGeometry(0.012, 1.18, 0.016);
-  addSymmetryPair(group, strutTrimGeo, trimMat, 'cockpit_trim', 0.965, 0.04, -0.92, 0.06, 0, 0.22);
+  // 8. Angled sculpted side consoles with beveled MFD bezels & holographic screens
+  // Positioned above the bottom edge & quick-controls bar in both 1280x720 and 960x540
+  // while remaining safely outside the central sightline (|x| >= 0.49 > 0.40).
+  const consolePlateShape = makeRoundedRectShape(0.265, 0.132, 0.022);
+  const consolePlateGeo = new THREE.ExtrudeGeometry(consolePlateShape, {
+    depth: 0.036,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.012,
+    bevelSegments: 3,
+  });
+  consolePlateGeo.center();
+  makeNormalizedUv(consolePlateGeo, 1.2);
+
+  const mfdBezelShape = makeRoundedRectShape(0.236, 0.108, 0.014);
+  const mfdBezelGeo = new THREE.ExtrudeGeometry(mfdBezelShape, {
+    depth: 0.016,
+    bevelEnabled: true,
+    bevelThickness: 0.005,
+    bevelSize: 0.005,
+    bevelSegments: 2,
+  });
+  mfdBezelGeo.center();
+  makeNormalizedUv(mfdBezelGeo, 1.5);
+
+  const mfdScreenGeo = new THREE.PlaneGeometry(0.218, 0.092);
+
+  for (const side of [-1, 1]) {
+    const consolePivot = new THREE.Group();
+    consolePivot.position.set(side * 0.66, -0.368, -0.96);
+    consolePivot.lookAt(0, -0.14, 0);
+
+    const plate = new THREE.Mesh(consolePlateGeo, dashMat);
+    plate.name = 'cockpit_dash';
+    consolePivot.add(plate);
+
+    const bezel = new THREE.Mesh(mfdBezelGeo, strutMat);
+    bezel.name = 'cockpit_strut';
+    bezel.position.set(0, 0, 0.02);
+    consolePivot.add(bezel);
+
+    const screen = new THREE.Mesh(mfdScreenGeo, screenMat);
+    screen.name = 'cockpit_screen';
+    screen.position.set(0, 0, 0.034);
+    consolePivot.add(screen);
+
+    group.add(consolePivot);
+  }
 
   return group;
 }

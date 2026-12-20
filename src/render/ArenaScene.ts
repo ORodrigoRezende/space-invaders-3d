@@ -16,6 +16,7 @@ import {
 } from '../core/cameraFeel';
 import { ARENA_CONFIG } from '../core/config';
 import { LIGHTING_CONFIG } from '../core/lightingConfig';
+import { type Vec3, getAimDirectionInto } from '../core/player';
 import type { PostProcessSettings } from '../core/postProcessConfig';
 import {
   DEFAULT_QUALITY_PRESET,
@@ -23,6 +24,7 @@ import {
   getQualityProfile,
 } from '../core/qualityConfig';
 import type { SceneState } from '../core/sceneState';
+import { type ThreatAssessment, isProjectileThreatening } from '../core/threatDetection';
 import { CockpitRig } from './CockpitRig';
 import type { AudioManager } from './AudioManager';
 import type { LoadedModels } from './ModelLoader';
@@ -33,6 +35,8 @@ import { VfxSystem } from './VfxSystem';
 
 const PLAYER_PROJECTILE_POOL_SIZE = 8;
 const ENEMY_PROJECTILE_POOL_SIZE = 16;
+const THREAT_RING_POOL_SIZE = 6;
+const THREAT_BEAM_POOL_SIZE = 4;
 const TEXTURE_SLOTS = [
   'map',
   'normalMap',
@@ -73,9 +77,16 @@ export class ArenaScene {
   private readonly barrierLastHps: number[];
   private readonly playerProjectileMeshes: THREE.Mesh[];
   private readonly enemyProjectileMeshes: THREE.Mesh[];
+  private readonly enemySafeProjectileMat: THREE.MeshBasicMaterial;
+  private readonly enemyThreatProjectileMat: THREE.MeshBasicMaterial;
+  private readonly threatRingMeshes: THREE.Mesh[];
+  private readonly threatBeamLines: THREE.Line[];
+  private readonly threatBeamAttrs: THREE.BufferAttribute[];
+  private readonly targetLockMesh: THREE.LineSegments;
   private readonly vfxSystem: VfxSystem;
   private currentQualityProfile: QualityProfile;
   private readonly tempLookTarget = new THREE.Vector3();
+  private readonly scratchAimDir: Vec3 = { x: 0, y: 0, z: -1 };
   private readonly listenerPos = new THREE.Vector3();
   private readonly listenerForward = new THREE.Vector3();
   private readonly listenerUp = new THREE.Vector3();
@@ -155,7 +166,18 @@ export class ArenaScene {
     const projectileResources = this.createProjectilePools();
     this.playerProjectileMeshes = projectileResources.playerMeshes;
     this.enemyProjectileMeshes = projectileResources.enemyMeshes;
+    this.enemySafeProjectileMat = projectileResources.enemySafeMat;
+    this.enemyThreatProjectileMat = projectileResources.enemyThreatMat;
     this.scene.add(projectileResources.group);
+
+    const threatVfx = this.createThreatIndicatorPools();
+    this.threatRingMeshes = threatVfx.rings;
+    this.threatBeamLines = threatVfx.beams;
+    this.threatBeamAttrs = threatVfx.beamAttrs;
+    this.scene.add(threatVfx.group);
+
+    this.targetLockMesh = this.createTargetLockBracket();
+    this.scene.add(this.targetLockMesh);
 
     this.vfxSystem = new VfxSystem(this.scene);
 
@@ -486,6 +508,8 @@ export class ArenaScene {
     group: THREE.Group;
     playerMeshes: THREE.Mesh[];
     enemyMeshes: THREE.Mesh[];
+    enemySafeMat: THREE.MeshBasicMaterial;
+    enemyThreatMat: THREE.MeshBasicMaterial;
   } {
     const group = new THREE.Group();
     group.name = 'projectile-pools';
@@ -507,20 +531,111 @@ export class ArenaScene {
 
     const enemyGeo = new THREE.CapsuleGeometry(0.14, 0.72, 6, 8);
     enemyGeo.rotateX(Math.PI / 2);
-    const enemyMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xa3e635).multiplyScalar(3.4),
+    const enemySafeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xa3e635).multiplyScalar(2.5),
+    });
+    const enemyThreatMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff2a3c).multiplyScalar(3.9),
     });
 
     const enemyMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < ENEMY_PROJECTILE_POOL_SIZE; i++) {
-      const mesh = new THREE.Mesh(enemyGeo, enemyMat);
+      const mesh = new THREE.Mesh(enemyGeo, enemySafeMat);
       mesh.visible = false;
       mesh.name = `enemy-projectile-${i}`;
       enemyMeshes.push(mesh);
       group.add(mesh);
     }
 
-    return { group, playerMeshes, enemyMeshes };
+    return { group, playerMeshes, enemyMeshes, enemySafeMat, enemyThreatMat };
+  }
+
+  private createThreatIndicatorPools(): {
+    group: THREE.Group;
+    rings: THREE.Mesh[];
+    beams: THREE.Line[];
+    beamAttrs: THREE.BufferAttribute[];
+  } {
+    const group = new THREE.Group();
+    group.name = 'threat-indicator-pools';
+
+    // RingGeometry(..., 4) places vertices at 0/90/180/270 deg -> crisp tactical diamond (◇).
+    const ringGeo = new THREE.RingGeometry(0.42, 0.56, 4);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff3344).multiplyScalar(3.1),
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const rings: THREE.Mesh[] = [];
+    for (let i = 0; i < THREAT_RING_POOL_SIZE; i++) {
+      const mesh = new THREE.Mesh(ringGeo, ringMat);
+      mesh.visible = false;
+      mesh.name = `threat-ring-${i}`;
+      mesh.renderOrder = 4;
+      rings.push(mesh);
+      group.add(mesh);
+    }
+
+    const beamMat = new THREE.LineBasicMaterial({
+      color: 0xff4d4d,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const beams: THREE.Line[] = [];
+    const beamAttrs: THREE.BufferAttribute[] = [];
+    for (let i = 0; i < THREAT_BEAM_POOL_SIZE; i++) {
+      const positions = new Float32Array(6);
+      const attr = new THREE.BufferAttribute(positions, 3);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', attr);
+      const line = new THREE.Line(geo, beamMat);
+      line.frustumCulled = false;
+      line.visible = false;
+      line.name = `threat-beam-${i}`;
+      line.renderOrder = 3;
+      beams.push(line);
+      beamAttrs.push(attr);
+      group.add(line);
+    }
+
+    return { group, rings, beams, beamAttrs };
+  }
+
+  private createTargetLockBracket(): THREE.LineSegments {
+    const s = 1.0;
+    const c = 0.62;
+    const verts = new Float32Array([
+      // Top-left corner
+      -s, s, 0, -c, s, 0, -s, s, 0, -s, c, 0,
+      // Top-right corner
+      s, s, 0, c, s, 0, s, s, 0, s, c, 0,
+      // Bottom-left corner
+      -s, -s, 0, -c, -s, 0, -s, -s, 0, -s, -c, 0,
+      // Bottom-right corner
+      s, -s, 0, c, -s, 0, s, -s, 0, s, -c, 0,
+    ]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x38f8ff,
+      transparent: true,
+      opacity: 0.78,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const bracket = new THREE.LineSegments(geo, mat);
+    bracket.name = 'target-lock-bracket';
+    bracket.visible = false;
+    bracket.renderOrder = 5;
+    return bracket;
   }
 
   public spawnBurst(x: number, y: number, z: number, colorHex: number, count = 12): void {
@@ -560,9 +675,21 @@ export class ArenaScene {
     resetCameraFeelState(this.cameraFeelState);
     computeCameraOffsetsInto(this.cameraFeelState, this.cameraOffsets);
     this.cockpitRig.reset();
+    for (let i = 0; i < this.threatRingMeshes.length; i++) {
+      this.threatRingMeshes[i].visible = false;
+    }
+    for (let i = 0; i < this.threatBeamLines.length; i++) {
+      this.threatBeamLines[i].visible = false;
+    }
+    this.targetLockMesh.visible = false;
   }
 
-  public sync(state: Readonly<SceneState>, dt = 0, moveAxis = 0): void {
+  public sync(
+    state: Readonly<SceneState>,
+    dt = 0,
+    moveAxis = 0,
+    threat?: Readonly<ThreatAssessment>,
+  ): void {
     if (this.disposed) {
       return;
     }
@@ -606,6 +733,11 @@ export class ArenaScene {
 
     const invaders = state.formation.invaders;
     const invCount = Math.min(invaders.length, this.invaderMeshes.length);
+    const aimDir = getAimDirectionInto(state.camera.yaw, state.camera.pitch, this.scratchAimDir);
+    let lockedIdx = -1;
+    let lockedDistSq = Infinity;
+    let lockedBobY = 0;
+
     for (let i = 0; i < invCount; i++) {
       const inv = invaders[i];
       const mesh = this.invaderMeshes[i];
@@ -620,12 +752,48 @@ export class ArenaScene {
           const scale = 1 + progress * 2.8;
           mesh.scale.set(scale, scale, scale);
           mesh.position.set(inv.x, inv.y, inv.z);
+          mesh.rotation.set(0, 0, 0);
         } else {
           mesh.scale.set(1, 1, 1);
           const bob = Math.sin(state.elapsedTime * 2.8 + inv.col * 0.55 + inv.row * 0.8) * 0.12;
-          mesh.position.set(inv.x, inv.y + bob, inv.z);
+          const posY = inv.y + bob;
+          mesh.position.set(inv.x, posY, inv.z);
+          mesh.rotation.z =
+            -state.formation.direction * 0.14 + Math.sin(state.elapsedTime * 3.1 + inv.col) * 0.04;
+          mesh.rotation.x = 0.09 + Math.cos(state.elapsedTime * 2.2 + inv.row) * 0.03;
+
+          if (state.phase === 'playing') {
+            const ox = inv.x - state.camera.position.x;
+            const oy = posY - state.camera.position.y;
+            const oz = inv.z - state.camera.position.z;
+            const proj = ox * aimDir.x + oy * aimDir.y + oz * aimDir.z;
+            if (proj > 2) {
+              const px = ox - aimDir.x * proj;
+              const py = oy - aimDir.y * proj;
+              const pz = oz - aimDir.z * proj;
+              const perpSq = px * px + py * py + pz * pz;
+              const lockRadius = inv.radius * 1.45;
+              if (perpSq <= lockRadius * lockRadius && perpSq < lockedDistSq) {
+                lockedDistSq = perpSq;
+                lockedIdx = i;
+                lockedBobY = posY;
+              }
+            }
+          }
         }
       }
+    }
+
+    if (lockedIdx !== -1) {
+      const inv = invaders[lockedIdx];
+      const pulse = 1.0 + 0.06 * Math.sin(state.elapsedTime * 9.0);
+      const bracketScale = inv.radius * 1.08 * pulse;
+      this.targetLockMesh.position.set(inv.x, lockedBobY, inv.z);
+      this.targetLockMesh.scale.set(bracketScale, bracketScale, 1);
+      this.targetLockMesh.lookAt(this.camera.position);
+      this.targetLockMesh.visible = true;
+    } else {
+      this.targetLockMesh.visible = false;
     }
 
     const barriers = state.barriers;
@@ -655,7 +823,7 @@ export class ArenaScene {
       }
     }
 
-    this.cockpitRig.sync(state, this.cameraOffsets, dt);
+    this.cockpitRig.sync(state, this.cameraOffsets, dt, threat);
 
     const projectiles = state.projectiles;
     let playerPoolIdx = 0;
@@ -674,6 +842,16 @@ export class ArenaScene {
         }
       } else if (enemyPoolIdx < this.enemyProjectileMeshes.length) {
         mesh = this.enemyProjectileMeshes[enemyPoolIdx];
+        const isThreat = Boolean(threat && isProjectileThreatening(threat, projectile.id));
+        const targetMat = isThreat ? this.enemyThreatProjectileMat : this.enemySafeProjectileMat;
+        if (mesh.material !== targetMat) {
+          mesh.material = targetMat;
+        }
+        if (isThreat) {
+          mesh.scale.set(1.45, 1.45, 1.35);
+        } else {
+          mesh.scale.set(1, 1, 1);
+        }
         enemyPoolIdx += 1;
       }
 
@@ -698,7 +876,49 @@ export class ArenaScene {
       this.enemyProjectileMeshes[i].visible = false;
     }
 
-    this.vfxSystem.update(dt, state.projectiles, state.formation.invaders);
+    // Threat 3D warning diamond rings & subtle predicted trajectory beams (zero allocations)
+    const activeThreatCount =
+      state.phase === 'playing' && threat ? Math.min(threat.threatCount, this.threatRingMeshes.length) : 0;
+    for (let i = 0; i < activeThreatCount; i++) {
+      const bolt = threat!.bolts[i];
+      const ring = this.threatRingMeshes[i];
+      const pulse = 1.0 + 0.32 * Math.sin(state.elapsedTime * 14 + i) + bolt.urgency * 0.48;
+      ring.position.set(bolt.x, bolt.y, bolt.z);
+      ring.scale.set(pulse, pulse, 1);
+      ring.lookAt(this.camera.position);
+      ring.visible = true;
+    }
+    for (let i = activeThreatCount; i < this.threatRingMeshes.length; i++) {
+      this.threatRingMeshes[i].visible = false;
+    }
+
+    let beamIdx = 0;
+    if (state.phase === 'playing' && threat) {
+      const targetZ = state.player.z - 1.2;
+      for (let i = 0; i < threat.threatCount && beamIdx < this.threatBeamLines.length; i++) {
+        const bolt = threat.bolts[i];
+        if (bolt.urgency <= 0.12 || bolt.z >= targetZ || bolt.vz <= 0.01) {
+          continue;
+        }
+        const tToTarget = (targetZ - bolt.z) / bolt.vz;
+        const attr = this.threatBeamAttrs[beamIdx];
+        const arr = attr.array as Float32Array;
+        arr[0] = bolt.x;
+        arr[1] = bolt.y;
+        arr[2] = bolt.z;
+        arr[3] = bolt.x + bolt.vx * tToTarget;
+        arr[4] = bolt.y + bolt.vy * tToTarget;
+        arr[5] = targetZ;
+        attr.needsUpdate = true;
+        this.threatBeamLines[beamIdx].visible = true;
+        beamIdx += 1;
+      }
+    }
+    for (let i = beamIdx; i < this.threatBeamLines.length; i++) {
+      this.threatBeamLines[i].visible = false;
+    }
+
+    this.vfxSystem.update(dt, state.projectiles, state.formation.invaders, threat);
   }
 
   public setPostProcessSettings(partial: Partial<PostProcessSettings>): PostProcessSettings {
@@ -824,7 +1044,10 @@ export class ArenaScene {
     this.vfxSystem.dispose();
 
     const geometries = new Set<THREE.BufferGeometry>();
-    const materials = new Set<THREE.Material>();
+    const materials = new Set<THREE.Material>([
+      this.enemySafeProjectileMat,
+      this.enemyThreatProjectileMat,
+    ]);
     const textures = new Set<THREE.Texture>();
 
     this.scene.traverse((object) => {

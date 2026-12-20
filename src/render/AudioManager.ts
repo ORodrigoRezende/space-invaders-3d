@@ -26,6 +26,8 @@ const AUDIO_PATHS: Record<SfxName | 'music', string> = {
 
 const AMBIENCE_DURATION_SEC = 4.0;
 const BREACH_ALARM_DURATION_SEC = 0.85;
+const THREAT_PING_DURATION_SEC = 0.14;
+const THREAT_PING_COOLDOWN_SEC = 0.75;
 
 function setAudioParamValue(param: AudioParam | undefined, value: number, time: number): void {
   if (!param) {
@@ -138,6 +140,30 @@ function createBreachAlarmBuffer(ctx: AudioContext): AudioBuffer {
   return buffer;
 }
 
+function createThreatPingBuffer(ctx: AudioContext): AudioBuffer {
+  const sampleRate = Math.max(8000, ctx.sampleRate || 44100);
+  const length = Math.max(1, Math.round(sampleRate * THREAT_PING_DURATION_SEC));
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+
+  const twoPi = Math.PI * 2;
+  let phase = 0;
+
+  for (let i = 0; i < length; i++) {
+    const t = i / sampleRate;
+    const norm = t / THREAT_PING_DURATION_SEC;
+    const isSecondBeep = norm >= 0.5;
+    const localNorm = isSecondBeep ? (norm - 0.5) * 2 : norm * 2;
+    const freq = isSecondBeep ? 1480 : 1180;
+    phase += (twoPi * freq) / sampleRate;
+
+    const env = Math.min(1, localNorm / 0.12) * Math.exp(-3.6 * localNorm);
+    data[i] = Math.max(-0.8, Math.min(0.8, Math.sin(phase) * env * 0.55));
+  }
+
+  return buffer;
+}
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -148,6 +174,8 @@ export class AudioManager {
   private ambienceSource: AudioBufferSourceNode | null = null;
   private ambienceBuffer: AudioBuffer | null = null;
   private breachAlarmBuffer: AudioBuffer | null = null;
+  private threatPingBuffer: AudioBuffer | null = null;
+  private lastThreatPingTime = -Infinity;
   private readonly buffers = new Map<SfxName | 'music', AudioBuffer>();
   private loadingStarted = false;
   private musicRequested = false;
@@ -243,6 +271,7 @@ export class AudioManager {
 
       this.ambienceBuffer = createCabinAmbienceBuffer(ctx);
       this.breachAlarmBuffer = createBreachAlarmBuffer(ctx);
+      this.threatPingBuffer = createThreatPingBuffer(ctx);
 
       return ctx;
     } catch {
@@ -570,6 +599,49 @@ export class AudioManager {
     }
   }
 
+  public playThreatPing(): void {
+    if (this.disposed || this.mixerSettings.muted || !this.ctx || !this.sfxGain) {
+      return;
+    }
+    if (this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (now - this.lastThreatPingTime < THREAT_PING_COOLDOWN_SEC) {
+      return;
+    }
+    if (!this.threatPingBuffer) {
+      try {
+        this.threatPingBuffer = createThreatPingBuffer(this.ctx);
+      } catch {
+        return;
+      }
+    }
+
+    let source: AudioBufferSourceNode | null = null;
+    let gain: GainNode | null = null;
+
+    try {
+      source = this.ctx.createBufferSource();
+      source.buffer = this.threatPingBuffer;
+      gain = this.ctx.createGain();
+      gain.gain.value = 0.24;
+      source.connect(gain);
+      gain.connect(this.sfxGain);
+      const activeSource = source;
+      const activeGain = gain;
+      activeSource.onended = () => {
+        activeSource.disconnect();
+        activeGain.disconnect();
+      };
+      activeSource.start(0);
+      this.lastThreatPingTime = now;
+    } catch {
+      source?.disconnect();
+      gain?.disconnect();
+    }
+  }
+
   public getMixerSettings(): AudioMixerSettings {
     return { ...this.mixerSettings };
   }
@@ -648,6 +720,8 @@ export class AudioManager {
     this.buffers.clear();
     this.ambienceBuffer = null;
     this.breachAlarmBuffer = null;
+    this.threatPingBuffer = null;
+    this.lastThreatPingTime = -Infinity;
     this.sfxGain = null;
     this.musicGain = null;
     this.ambienceGain = null;

@@ -6,6 +6,7 @@ import {
   type QualityPresetId,
 } from '../core/qualityConfig';
 import type { GamePhase, SceneState } from '../core/sceneState';
+import type { ThreatAssessment } from '../core/threatDetection';
 import {
   DEFAULT_PLAYER_NAME,
   MAX_PLAYER_NAME_LENGTH,
@@ -64,6 +65,7 @@ export class HudOverlay {
   private readonly livesEl: HTMLSpanElement;
   private readonly scoreEl: HTMLSpanElement;
   private readonly waveEl: HTMLSpanElement;
+  private readonly threatWarningEl: HTMLDivElement;
   private readonly waveBannerEl: HTMLDivElement;
 
   private readonly homeScreen: HTMLDivElement;
@@ -83,6 +85,9 @@ export class HudOverlay {
   private lastLives = -1;
   private lastWave = -1;
   private lastBannerVisible = false;
+  private lastThreatText = '';
+  private lastThreatVisible = false;
+  private lastThreatCritical = false;
   private lastReason: string | null = null;
   private lastFlashOpacity = -1;
   private disposed = false;
@@ -285,6 +290,10 @@ export class HudOverlay {
 
     this.gameplayHud.append(this.livesEl, this.scoreEl, this.waveEl);
 
+    this.threatWarningEl = document.createElement('div');
+    this.threatWarningEl.className = 'threat-warning hidden';
+    this.threatWarningEl.setAttribute('aria-live', 'polite');
+
     this.waveBannerEl = document.createElement('div');
     this.waveBannerEl.className = 'wave-banner hidden';
 
@@ -384,6 +393,7 @@ export class HudOverlay {
     this.root.append(
       this.damageFlashEl,
       this.gameplayHud,
+      this.threatWarningEl,
       this.waveBannerEl,
       this.homeScreen,
       this.gameOverScreen,
@@ -597,7 +607,7 @@ export class HudOverlay {
     }
   }
 
-  public sync(state: Readonly<SceneState>): void {
+  public sync(state: Readonly<SceneState>, threat?: Readonly<ThreatAssessment>): void {
     if (this.disposed) {
       return;
     }
@@ -631,6 +641,34 @@ export class HudOverlay {
     if (bannerVisible !== this.lastBannerVisible) {
       this.lastBannerVisible = bannerVisible;
       this.waveBannerEl.classList.toggle('hidden', !bannerVisible);
+    }
+
+    const threatVisible = Boolean(
+      state.phase === 'playing' && threat && threat.hasDirectThreat,
+    );
+    if (threatVisible !== this.lastThreatVisible) {
+      this.lastThreatVisible = threatVisible;
+      this.threatWarningEl.classList.toggle('hidden', !threatVisible);
+    }
+    if (threatVisible && threat) {
+      const text =
+        threat.recommendedDodge === 'left'
+          ? '◀ DESVIE À ESQUERDA — IMPACTO IMINENTE'
+          : threat.recommendedDodge === 'right'
+            ? 'IMPACTO IMINENTE — DESVIE À DIREITA ▶'
+            : '⚠ PROJÉTIL EM ROTA DE COLISÃO ⚠';
+      if (text !== this.lastThreatText) {
+        this.lastThreatText = text;
+        this.threatWarningEl.textContent = text;
+      }
+      const isCritical = threat.maxUrgency >= 0.65;
+      if (isCritical !== this.lastThreatCritical) {
+        this.lastThreatCritical = isCritical;
+        this.threatWarningEl.classList.toggle('is-critical', isCritical);
+      }
+    } else if (this.lastThreatCritical) {
+      this.lastThreatCritical = false;
+      this.threatWarningEl.classList.remove('is-critical');
     }
 
     if (state.phase === 'gameover' && state.gameOverReason !== this.lastReason) {

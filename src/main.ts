@@ -10,6 +10,11 @@ import {
   parseQualityPreset,
 } from './core/qualityConfig';
 import { type GamePhase, createSceneState, resetMatch, stepSceneState } from './core/sceneState';
+import {
+  createThreatAssessment,
+  evaluateIncomingThreatsInto,
+  resetThreatAssessment,
+} from './core/threatDetection';
 import { ArenaScene } from './render/ArenaScene';
 import { AudioManager } from './render/AudioManager';
 import { GameLoop } from './render/GameLoop';
@@ -28,6 +33,8 @@ export interface SceneTelemetrySnapshot {
   readonly cameraYaw: number;
   readonly cameraPitch: number;
   readonly activeProjectileCount: number;
+  readonly activeThreatCount: number;
+  readonly threatUrgency: number;
   readonly score: number;
   readonly lives: number;
   readonly wave: number;
@@ -69,6 +76,7 @@ if (!appContainer) {
 const container: HTMLElement = appContainer;
 
 const state = createSceneState(Math.random, 'home');
+const threatAssessment = createThreatAssessment();
 const scoreStorage = new ScoreStorage();
 const audioManager = new AudioManager();
 const modelLoader = new ModelLoader();
@@ -115,6 +123,9 @@ function dispatchEvents(): void {
       case 'player_shot':
         audioManager.playSpatial('shoot', ev.x, ev.y, ev.z - 0.8);
         arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.playerShot);
+        break;
+      case 'invader_shot':
+        arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0xfacc15, 7);
         break;
       case 'invader_destroyed':
         audioManager.playSpatial('explosion', ev.x, ev.y, ev.z);
@@ -168,14 +179,15 @@ const hudOverlay = new HudOverlay(
       }
       audioManager.unlock();
       resetMatch(state, playerName);
+      resetThreatAssessment(threatAssessment);
       scoreSavedForRun = false;
       gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
       arenaScene.resetEffects();
       inputController.setEnabled(true);
-      arenaScene.sync(state, 0);
+      arenaScene.sync(state, 0, 0, threatAssessment);
       arenaScene.syncAudioListener(audioManager);
-      hudOverlay.sync(state);
+      hudOverlay.sync(state, threatAssessment);
     },
     onRestartMatch() {
       if (!arenaScene || !inputController) {
@@ -183,25 +195,27 @@ const hudOverlay = new HudOverlay(
       }
       audioManager.unlock();
       resetMatch(state, state.playerName);
+      resetThreatAssessment(threatAssessment);
       scoreSavedForRun = false;
       gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
       arenaScene.resetEffects();
       inputController.setEnabled(true);
-      arenaScene.sync(state, 0);
+      arenaScene.sync(state, 0, 0, threatAssessment);
       arenaScene.syncAudioListener(audioManager);
-      hudOverlay.sync(state);
+      hudOverlay.sync(state, threatAssessment);
     },
     onReturnHome() {
       state.phase = 'home';
       state.waveBannerTimer = 0;
       state.damageFlashTimer = 0;
+      resetThreatAssessment(threatAssessment);
       gameOverSoundPlayedForRun = false;
       previousPhase = state.phase;
       arenaScene?.resetEffects();
       inputController?.setEnabled(false);
       hudOverlay.renderScores(scoreStorage.loadScores());
-      hudOverlay.sync(state);
+      hudOverlay.sync(state, threatAssessment);
     },
     onToggleMute() {
       audioManager.unlock();
@@ -269,6 +283,8 @@ const telemetryDescriptor: PropertyDescriptor = {
       cameraYaw: state.camera.yaw,
       cameraPitch: state.camera.pitch,
       activeProjectileCount,
+      activeThreatCount: threatAssessment.threatCount,
+      threatUrgency: threatAssessment.maxUrgency,
       score: state.score,
       lives: state.lives,
       wave: state.wave,
@@ -360,13 +376,27 @@ async function startAssetLoading(): Promise<void> {
           previousPhase = state.phase;
         }
 
+        if (state.phase === 'playing') {
+          evaluateIncomingThreatsInto(
+            state.projectiles,
+            state.barriers,
+            state.player,
+            threatAssessment,
+          );
+          if (threatAssessment.hasDirectThreat && threatAssessment.maxUrgency >= 0.25) {
+            audioManager.playThreatPing();
+          }
+        } else {
+          resetThreatAssessment(threatAssessment);
+        }
+
         const moveAxis =
           state.phase === 'playing'
             ? (sampledInput.moveRight ? 1 : 0) - (sampledInput.moveLeft ? 1 : 0)
             : 0;
-        activeScene.sync(state, dt, moveAxis);
+        activeScene.sync(state, dt, moveAxis, threatAssessment);
         activeScene.syncAudioListener(audioManager);
-        hudOverlay.sync(state);
+        hudOverlay.sync(state, threatAssessment);
       },
       onRender() {
         activeScene.render();
