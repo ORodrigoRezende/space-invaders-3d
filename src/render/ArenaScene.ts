@@ -6,8 +6,17 @@ const BG_COLOR = 0x03050c;
 const FOG_DENSITY = 0.013;
 const PLAYER_PROJECTILE_POOL_SIZE = 8;
 const ENEMY_PROJECTILE_POOL_SIZE = 16;
+const EXPLOSION_PARTICLE_COUNT = 72;
 const INVADER_ROW_COLORS: readonly number[] = [0xa855f7, 0x3b82f6, 0x22d3ee, 0xf472b6];
 const INVADER_ROW_EMISSIVE: readonly number[] = [0x6b21a8, 0x1d4ed8, 0x0e7490, 0xbe185d];
+const BARRIER_DAMAGE_COLORS: readonly number[] = [
+  0x991b1b,
+  0xdc2626,
+  0xea580c,
+  0xa1a1aa,
+  0x94a3b8,
+  0x94a3b8,
+];
 
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -20,10 +29,21 @@ export class ArenaScene {
   private readonly starColorAttr: THREE.BufferAttribute;
   private readonly scrollingGridGroup: THREE.Group;
   private readonly cockpitGroup: THREE.Group;
+  private readonly cockpitTrimMaterial: THREE.MeshBasicMaterial;
   private readonly invaderMeshes: THREE.Group[];
+  private readonly barrierMeshes: THREE.Mesh[];
+  private readonly barrierMaterials: THREE.MeshStandardMaterial[];
   private readonly playerProjectileMeshes: THREE.Mesh[];
   private readonly enemyProjectileMeshes: THREE.Mesh[];
+  private readonly particleMesh: THREE.InstancedMesh;
+  private readonly particlePos = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
+  private readonly particleVel = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
+  private readonly particleLife = new Float32Array(EXPLOSION_PARTICLE_COUNT);
+  private readonly particleMaxLife = new Float32Array(EXPLOSION_PARTICLE_COUNT);
+  private particleCursor = 0;
   private readonly tempLookTarget = new THREE.Vector3();
+  private readonly tempDummy = new THREE.Object3D();
+  private readonly tempColor = new THREE.Color();
   private disposed = false;
 
   constructor(container: HTMLElement, initialState: SceneState) {
@@ -66,12 +86,22 @@ export class ArenaScene {
     this.invaderMeshes = invaderResources.meshes;
     this.scene.add(invaderResources.group);
 
+    const barrierResources = this.createBarrierMeshes(initialState);
+    this.barrierMeshes = barrierResources.meshes;
+    this.barrierMaterials = barrierResources.materials;
+    this.scene.add(barrierResources.group);
+
     const projectileResources = this.createProjectilePools();
     this.playerProjectileMeshes = projectileResources.playerMeshes;
     this.enemyProjectileMeshes = projectileResources.enemyMeshes;
     this.scene.add(projectileResources.group);
 
-    this.cockpitGroup = this.createCockpitFrame();
+    this.particleMesh = this.createParticlePool();
+    this.scene.add(this.particleMesh);
+
+    const cockpitResources = this.createCockpitFrame();
+    this.cockpitGroup = cockpitResources.group;
+    this.cockpitTrimMaterial = cockpitResources.trimMaterial;
     this.camera.add(this.cockpitGroup);
     this.scene.add(this.camera);
 
@@ -235,7 +265,10 @@ export class ArenaScene {
     return scrollingGroup;
   }
 
-  private createCockpitFrame(): THREE.Group {
+  private createCockpitFrame(): {
+    group: THREE.Group;
+    trimMaterial: THREE.MeshBasicMaterial;
+  } {
     const group = new THREE.Group();
     group.name = 'fps-cockpit-frame';
 
@@ -323,7 +356,7 @@ export class ArenaScene {
     crosshairGroup.add(leftTick, rightTick, topTick, bottomTick, centerDot);
     group.add(crosshairGroup);
 
-    return group;
+    return { group, trimMaterial: trimMat };
   }
 
   private createInvaderMeshes(initialState: SceneState): {
@@ -383,6 +416,42 @@ export class ArenaScene {
     return { group, meshes };
   }
 
+  private createBarrierMeshes(initialState: SceneState): {
+    group: THREE.Group;
+    meshes: THREE.Mesh[];
+    materials: THREE.MeshStandardMaterial[];
+  } {
+    const group = new THREE.Group();
+    group.name = 'barrier-shields';
+
+    const geo = new THREE.DodecahedronGeometry(1.0, 0);
+    const meshes: THREE.Mesh[] = [];
+    const materials: THREE.MeshStandardMaterial[] = [];
+
+    for (let i = 0; i < initialState.barriers.length; i++) {
+      const b = initialState.barriers[i];
+      const mat = new THREE.MeshStandardMaterial({
+        color: BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8,
+        emissive: 0x1e293b,
+        emissiveIntensity: 0.45,
+        roughness: 0.85,
+        metalness: 0.2,
+        flatShading: true,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = `barrier-${b.id}`;
+      mesh.position.set(b.x, b.y, b.z);
+      mesh.scale.set(b.halfWidth, b.halfHeight, b.halfDepth);
+      mesh.rotation.set(0.2 * i, 0.55 * i, 0.1 * i);
+
+      meshes.push(mesh);
+      materials.push(mat);
+      group.add(mesh);
+    }
+
+    return { group, meshes, materials };
+  }
+
   private createProjectilePools(): {
     group: THREE.Group;
     playerMeshes: THREE.Mesh[];
@@ -420,7 +489,102 @@ export class ArenaScene {
     return { group, playerMeshes, enemyMeshes };
   }
 
-  public sync(state: Readonly<SceneState>): void {
+  private createParticlePool(): THREE.InstancedMesh {
+    const geo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const mesh = new THREE.InstancedMesh(geo, mat, EXPLOSION_PARTICLE_COUNT);
+    mesh.name = 'explosion-particles';
+    mesh.frustumCulled = false;
+
+    this.tempDummy.scale.set(0, 0, 0);
+    this.tempDummy.position.set(0, -100, 0);
+    this.tempDummy.updateMatrix();
+    this.tempColor.setHex(0xffffff);
+
+    for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
+      mesh.setMatrixAt(i, this.tempDummy.matrix);
+      mesh.setColorAt(i, this.tempColor);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) {
+      mesh.instanceColor.needsUpdate = true;
+    }
+
+    return mesh;
+  }
+
+  public spawnBurst(x: number, y: number, z: number, colorHex: number, count = 12): void {
+    if (this.disposed) {
+      return;
+    }
+    this.tempColor.setHex(colorHex);
+    const safeCount = Math.min(count, EXPLOSION_PARTICLE_COUNT);
+    for (let i = 0; i < safeCount; i++) {
+      const idx = this.particleCursor;
+      this.particleCursor = (this.particleCursor + 1) % EXPLOSION_PARTICLE_COUNT;
+      const p3 = idx * 3;
+
+      this.particlePos[p3] = x;
+      this.particlePos[p3 + 1] = y;
+      this.particlePos[p3 + 2] = z;
+
+      const angle = (Math.PI * 2 * i) / safeCount + Math.random() * 0.5;
+      const speed = 3.5 + Math.random() * 7.5;
+      this.particleVel[p3] = Math.cos(angle) * speed;
+      this.particleVel[p3 + 1] = (Math.random() - 0.3) * speed;
+      this.particleVel[p3 + 2] = Math.sin(angle) * speed;
+
+      const life = 0.35 + Math.random() * 0.3;
+      this.particleLife[idx] = life;
+      this.particleMaxLife[idx] = life;
+      this.particleMesh.setColorAt(idx, this.tempColor);
+    }
+    if (this.particleMesh.instanceColor) {
+      this.particleMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    if (dt <= 0) {
+      return;
+    }
+    let anyUpdated = false;
+    for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
+      if (this.particleLife[i] <= 0) {
+        continue;
+      }
+      anyUpdated = true;
+      this.particleLife[i] = Math.max(0, this.particleLife[i] - dt);
+      const p3 = i * 3;
+
+      if (this.particleLife[i] === 0) {
+        this.tempDummy.scale.set(0, 0, 0);
+        this.tempDummy.position.set(0, -100, 0);
+      } else {
+        this.particlePos[p3] += this.particleVel[p3] * dt;
+        this.particlePos[p3 + 1] += this.particleVel[p3 + 1] * dt;
+        this.particlePos[p3 + 2] += this.particleVel[p3 + 2] * dt;
+        this.particleVel[p3 + 1] -= 5.0 * dt;
+
+        const ratio = this.particleLife[i] / this.particleMaxLife[i];
+        const scale = ratio * 1.4;
+        this.tempDummy.position.set(
+          this.particlePos[p3],
+          this.particlePos[p3 + 1],
+          this.particlePos[p3 + 2],
+        );
+        this.tempDummy.scale.set(scale, scale, scale);
+      }
+      this.tempDummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, this.tempDummy.matrix);
+    }
+
+    if (anyUpdated) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public sync(state: Readonly<SceneState>, dt = 0): void {
     if (this.disposed) {
       return;
     }
@@ -463,11 +627,54 @@ export class ArenaScene {
     for (let i = 0; i < invCount; i++) {
       const inv = invaders[i];
       const mesh = this.invaderMeshes[i];
-      mesh.visible = inv.alive;
+      const isDevouring =
+        state.devouringInvaderId === inv.id &&
+        (state.phase === 'devouring' ||
+          (state.phase === 'gameover' && state.gameOverReason === 'devoured'));
+      mesh.visible = inv.alive || isDevouring;
       if (inv.alive) {
-        const bob = Math.sin(state.elapsedTime * 2.8 + inv.col * 0.55 + inv.row * 0.8) * 0.12;
-        mesh.position.set(inv.x, inv.y + bob, inv.z);
+        if (isDevouring) {
+          const progress = 1 - Math.max(0, state.devourTimer / ARENA_CONFIG.devourDuration);
+          const scale = 1 + progress * 2.8;
+          mesh.scale.set(scale, scale, scale);
+          mesh.position.set(inv.x, inv.y, inv.z);
+        } else {
+          mesh.scale.set(1, 1, 1);
+          const bob = Math.sin(state.elapsedTime * 2.8 + inv.col * 0.55 + inv.row * 0.8) * 0.12;
+          mesh.position.set(inv.x, inv.y + bob, inv.z);
+        }
       }
+    }
+
+    const barriers = state.barriers;
+    const barrierCount = Math.min(barriers.length, this.barrierMeshes.length);
+    for (let i = 0; i < barrierCount; i++) {
+      const b = barriers[i];
+      const mesh = this.barrierMeshes[i];
+      const mat = this.barrierMaterials[i];
+      mesh.visible = b.hp > 0;
+      if (b.hp > 0) {
+        const ratio = b.hp / b.maxHp;
+        const shrink = 0.62 + 0.38 * ratio;
+        mesh.scale.set(b.halfWidth * shrink, b.halfHeight * shrink, b.halfDepth * shrink);
+        mat.color.setHex(BARRIER_DAMAGE_COLORS[b.hp] ?? 0x94a3b8);
+        if (b.hp <= 2) {
+          mat.emissive.setHex(0x7f1d1d);
+          mat.emissiveIntensity = 0.85;
+        } else if (b.hp === 3) {
+          mat.emissive.setHex(0x7c2d12);
+          mat.emissiveIntensity = 0.65;
+        } else {
+          mat.emissive.setHex(0x1e293b);
+          mat.emissiveIntensity = 0.45;
+        }
+      }
+    }
+
+    if (state.damageFlashTimer > 0) {
+      this.cockpitTrimMaterial.color.setHex(0xff3b5c);
+    } else {
+      this.cockpitTrimMaterial.color.setHex(0x38bdf8);
     }
 
     const projectiles = state.projectiles;
@@ -510,6 +717,8 @@ export class ArenaScene {
     for (let i = enemyPoolIdx; i < this.enemyProjectileMeshes.length; i++) {
       this.enemyProjectileMeshes[i].visible = false;
     }
+
+    this.updateParticles(dt);
   }
 
   public render(): void {

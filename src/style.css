@@ -7,9 +7,251 @@ body,
   height: 100%;
   overflow: hidden;
   background-color: #03050c;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #e2e8f0;
 }
 
 canvas {
   display: block;
   cursor: crosshair;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.hud-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 24px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+}
+
+.hud-lives {
+  color: #ff477e;
+  font-size: 22px;
+  min-width: 120px;
+}
+
+.hud-score {
+  color: #f8fafc;
+}
+
+.hud-wave {
+  color: #38f8ff;
+  min-width: 120px;
+  text-align: right;
+}
+
+.wave-banner {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 28px;
+  border: 1px solid rgba(56, 248, 255, 0.65);
+  background: rgba(3, 7, 20, 0.72);
+  color: #38f8ff;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-shadow: 0 0 16px rgba(56, 248, 255, 0.7);
+}
+
+.overlay-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 5, 14, 0.68);
+  pointer-events: auto;
+}
+
+.panel-card {
+  width: min(460px, 90vw);
+  padding: 28px 32px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(9, 14, 30, 0.9);
+  box-shadow: 0 0 36px rgba(14, 165, 233, 0.22);
+  border-radius: 12px;
+  text-align: center;
+}
+
+.panel-title {
+  margin: 0 0 10px;
+  font-size: 30px;
+  letter-spacing: 0.1em;
+  color: #38f8ff;
+  text-shadow: 0 0 18px rgba(56, 248, 255, 0.5);
+}
+
+.title-danger {
+  color: #ff477e;
+  text-shadow: 0 0 18px rgba(255, 71, 126, 0.55);
+}
+
+.panel-subtitle {
+  margin: 0 0 20px;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.input-label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #94a3b8;
+}
+
+.name-input {
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(15, 23, 42, 0.95);
+  color: #f8fafc;
+  font-size: 16px;
+  text-align: center;
+  outline: none;
+}
+
+.name-input:focus {
+  border-color: #38f8ff;
+  box-shadow: 0 0 0 2px rgba(56, 248, 255, 0.25);
+}
+
+.btn {
+  padding: 11px 20px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: #0ea5e9;
+  color: #03050c;
+  border-color: #38f8ff;
+}
+
+.btn-primary:hover {
+  background: #38f8ff;
+}
+
+.btn-secondary {
+  background: transparent;
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.6);
+}
+
+.btn-secondary:hover {
+  border-color: #38f8ff;
+  color: #38f8ff;
+}
+
+.button-row {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.board-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #a855f7;
+}
+
+.scoreboard-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.scoreboard-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+}
+
+.scoreboard-empty {
+  color: #64748b;
+  font-style: italic;
+}
+
+.final-stat {
+  margin: 6px 0;
+  font-size: 24px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.final-stat-sub {
+  margin: 0;
+  font-size: 15px;
+  color: #38f8ff;
+}
+
+.damage-flash {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle, rgba(255, 59, 92, 0.35) 0%, rgba(220, 38, 38, 0.85) 100%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.mute-btn {
+  position: fixed;
+  bottom: 16px;
+  right: 20px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(9, 14, 30, 0.82);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 20;
+}
+
+.mute-btn:hover {
+  border-color: #38f8ff;
+  color: #38f8ff;
 }
