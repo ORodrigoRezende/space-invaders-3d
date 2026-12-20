@@ -13,10 +13,13 @@ function makeDeterministicRng(values: number[]): () => number {
 
 describe('starfield', () => {
   it('creates the requested number of stars within arena bounds', () => {
-    const rng = makeDeterministicRng([0.0, 0.25, 0.5, 0.75, 1.0]);
+    // Period 7 (coprime to the 5 RNG draws per star) so every attribute hits multiple values.
+    const rng = makeDeterministicRng([0.0, 0.17, 0.33, 0.5, 0.67, 0.83, 1.0]);
     const stars = createStarfield(25, rng);
 
     expect(stars).toHaveLength(25);
+    const uniqueZ = new Set<number>();
+    const uniqueBrightness = new Set<number>();
     for (const star of stars) {
       expect(star.x).toBeGreaterThanOrEqual(-ARENA_CONFIG.starFieldHalfWidth);
       expect(star.x).toBeLessThanOrEqual(ARENA_CONFIG.starFieldHalfWidth);
@@ -28,12 +31,18 @@ describe('starfield', () => {
       expect(star.speed).toBeLessThanOrEqual(ARENA_CONFIG.starSpeedMax);
       expect(star.brightness).toBeGreaterThanOrEqual(0.45);
       expect(star.brightness).toBeLessThanOrEqual(1.0);
+      uniqueZ.add(star.z);
+      uniqueBrightness.add(star.brightness);
     }
+    expect(uniqueZ.size).toBeGreaterThan(1);
+    expect(uniqueBrightness.size).toBeGreaterThan(1);
   });
 
-  it('handles zero or negative counts safely', () => {
+  it('handles zero, negative, and non-finite counts safely', () => {
     expect(createStarfield(0)).toEqual([]);
     expect(createStarfield(-5)).toEqual([]);
+    expect(createStarfield(Number.POSITIVE_INFINITY)).toEqual([]);
+    expect(createStarfield(Number.NaN)).toEqual([]);
   });
 
   it('moves stars forward along +Z proportional to speed and deltaTime', () => {

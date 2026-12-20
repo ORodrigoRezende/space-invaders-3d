@@ -34,7 +34,7 @@ export function createStarfield(
   count: number = ARENA_CONFIG.starCount,
   rng: RngFn = Math.random,
 ): Star[] {
-  const safeCount = Math.max(0, Math.floor(count));
+  const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
   const stars: Star[] = [];
 
   for (let i = 0; i < safeCount; i++) {

@@ -50,6 +50,9 @@ describe('sceneState', () => {
 
     expect(appliedDt).toBe(ARENA_CONFIG.maxDeltaTime);
     expect(state.elapsedTime).toBeCloseTo(ARENA_CONFIG.maxDeltaTime);
+    expect(state.gridScrollOffset).toBeCloseTo(
+      (ARENA_CONFIG.gridScrollSpeed * ARENA_CONFIG.maxDeltaTime) % ARENA_CONFIG.gridCellSpacing,
+    );
     expect(state.stars[0].z).toBeCloseTo(
       initialStarZ + initialStarSpeed * ARENA_CONFIG.maxDeltaTime,
     );

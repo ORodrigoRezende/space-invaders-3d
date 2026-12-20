@@ -57,7 +57,9 @@ const telemetryDescriptor: PropertyDescriptor = {
   },
 };
 
-Object.defineProperty(window, '__SPACE_INVADERS_TELEMETRY__', telemetryDescriptor);
+if (import.meta.env.DEV) {
+  Object.defineProperty(window, '__SPACE_INVADERS_TELEMETRY__', telemetryDescriptor);
+}
 
 let cleanedUp = false;
 function cleanup(): void {

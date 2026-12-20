@@ -8,6 +8,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     files: ['**/*.ts'],
+    ignores: ['src/core/**/*.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       globals: {
@@ -17,6 +18,9 @@ export default tseslint.config(
   },
   {
     files: ['src/core/**/*.ts'],
+    languageOptions: {
+      ecmaVersion: 2022,
+    },
     rules: {
       'no-restricted-imports': [
         'error',
@@ -26,8 +30,22 @@ export default tseslint.config(
               group: ['three', 'three/*'],
               message: 'src/core/ must remain pure game logic without Three.js dependencies.',
             },
+            {
+              group: ['../render', '../render/*', '../main', '../main.ts', '**/render/**', '**/main'],
+              message: 'src/core/ must not import from rendering or entrypoint modules.',
+            },
           ],
         },
+      ],
+      'no-restricted-globals': [
+        'error',
+        'window',
+        'document',
+        'navigator',
+        'localStorage',
+        'sessionStorage',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
       ],
     },
   },

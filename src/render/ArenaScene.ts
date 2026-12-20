@@ -132,7 +132,7 @@ export class ArenaScene {
     });
     staticGroup.add(new THREE.LineSegments(floorGeo, floorMat));
 
-    // Lateral glowing rails marking x = minX and x = maxX.
+    // Shared lateral glowing rails marking x = minX and x = maxX.
     const railGeo = new THREE.BoxGeometry(0.18, 0.16, length);
     const railMat = new THREE.MeshStandardMaterial({
       color: 0x22d3ee,
@@ -143,11 +143,11 @@ export class ArenaScene {
     });
     const leftRail = new THREE.Mesh(railGeo, railMat);
     leftRail.position.set(ARENA_CONFIG.minX, 0.08, centerZ);
-    const rightRail = new THREE.Mesh(railGeo.clone(), railMat.clone());
+    const rightRail = new THREE.Mesh(railGeo, railMat);
     rightRail.position.set(ARENA_CONFIG.maxX, 0.08, centerZ);
     staticGroup.add(leftRail, rightRail);
 
-    // Subtle upper guide rails for corridor framing.
+    // Subtle shared upper guide rails for corridor framing.
     const topRailGeo = new THREE.BoxGeometry(0.08, 0.08, length);
     const topRailMat = new THREE.MeshBasicMaterial({
       color: 0x6366f1,
@@ -156,21 +156,30 @@ export class ArenaScene {
     });
     const topLeftRail = new THREE.Mesh(topRailGeo, topRailMat);
     topLeftRail.position.set(ARENA_CONFIG.minX, ARENA_CONFIG.height * 0.72, centerZ);
-    const topRightRail = new THREE.Mesh(topRailGeo.clone(), topRailMat.clone());
+    const topRightRail = new THREE.Mesh(topRailGeo, topRailMat);
     topRightRail.position.set(ARENA_CONFIG.maxX, ARENA_CONFIG.height * 0.72, centerZ);
     staticGroup.add(topLeftRail, topRightRail);
 
-    // Defense line marker in front of player base.
-    const defenseGeo = new THREE.BoxGeometry(ARENA_CONFIG.width, 0.06, 0.16);
+    // Defense line marker clearly visible in first-person view at z = defenseLineZ.
     const defenseMat = new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
+      color: 0xff3b5c,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.92,
     });
+    const defenseGeo = new THREE.BoxGeometry(ARENA_CONFIG.width, 0.08, 0.24);
     const defenseLine = new THREE.Mesh(defenseGeo, defenseMat);
-    defenseLine.position.set(0, 0.04, ARENA_CONFIG.defenseLineZ);
+    defenseLine.position.set(0, 0.06, ARENA_CONFIG.defenseLineZ);
     defenseLine.name = 'defense-line';
     staticGroup.add(defenseLine);
+
+    const pylonGeo = new THREE.BoxGeometry(0.22, 2.0, 0.22);
+    const leftPylon = new THREE.Mesh(pylonGeo, defenseMat);
+    leftPylon.position.set(ARENA_CONFIG.minX, 1.0, ARENA_CONFIG.defenseLineZ);
+    leftPylon.name = 'defense-line-pylon-left';
+    const rightPylon = new THREE.Mesh(pylonGeo, defenseMat);
+    rightPylon.position.set(ARENA_CONFIG.maxX, 1.0, ARENA_CONFIG.defenseLineZ);
+    rightPylon.name = 'defense-line-pylon-right';
+    staticGroup.add(leftPylon, rightPylon);
 
     // Distant horizon ring reinforcing the forward trajectory toward -Z.
     const ringGeo = new THREE.RingGeometry(11.5, 11.9, 64);
@@ -191,7 +200,7 @@ export class ArenaScene {
     scrollingGroup.name = 'arena-scrolling-grid';
     const barVertices: number[] = [];
     for (
-      let z = minZ;
+      let z = minZ - ARENA_CONFIG.gridCellSpacing;
       z <= maxZ + ARENA_CONFIG.gridCellSpacing;
       z += ARENA_CONFIG.gridCellSpacing
     ) {
@@ -223,37 +232,37 @@ export class ArenaScene {
     const trimMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.75,
     });
 
-    // Minimal lower console dash sitting safely below the central aiming sightline.
+    // Minimal lower console dash sitting below the central aiming sightline.
     const dashGeo = new THREE.BoxGeometry(1.75, 0.14, 0.35);
     const dash = new THREE.Mesh(dashGeo, hullMat);
-    dash.position.set(0, -0.56, -0.85);
-    dash.rotation.x = 0.22;
+    dash.position.set(0, -0.52, -0.92);
+    dash.rotation.x = 0.2;
     group.add(dash);
 
-    const dashTrimGeo = new THREE.BoxGeometry(1.4, 0.012, 0.02);
+    const dashTrimGeo = new THREE.BoxGeometry(1.36, 0.014, 0.02);
     const dashTrim = new THREE.Mesh(dashTrimGeo, trimMat);
-    dashTrim.position.set(0, -0.475, -0.71);
+    dashTrim.position.set(0, -0.445, -0.82);
     group.add(dashTrim);
 
-    // Subtle angled lateral canopy struts.
+    // Subtle shared angled lateral canopy struts.
     const strutGeo = new THREE.BoxGeometry(0.032, 1.3, 0.05);
-    const leftStrut = new THREE.Mesh(strutGeo, hullMat.clone());
+    const leftStrut = new THREE.Mesh(strutGeo, hullMat);
     leftStrut.position.set(-0.98, 0.02, -0.95);
     leftStrut.rotation.z = -0.22;
 
-    const rightStrut = new THREE.Mesh(strutGeo.clone(), hullMat.clone());
+    const rightStrut = new THREE.Mesh(strutGeo, hullMat);
     rightStrut.position.set(0.98, 0.02, -0.95);
     rightStrut.rotation.z = 0.22;
 
-    const leftTrimGeo = new THREE.BoxGeometry(0.008, 1.24, 0.012);
-    const leftTrim = new THREE.Mesh(leftTrimGeo, trimMat.clone());
+    const trimStrutGeo = new THREE.BoxGeometry(0.008, 1.24, 0.012);
+    const leftTrim = new THREE.Mesh(trimStrutGeo, trimMat);
     leftTrim.position.set(-0.955, 0.02, -0.92);
     leftTrim.rotation.z = -0.22;
 
-    const rightTrim = new THREE.Mesh(leftTrimGeo.clone(), trimMat.clone());
+    const rightTrim = new THREE.Mesh(trimStrutGeo, trimMat);
     rightTrim.position.set(0.955, 0.02, -0.92);
     rightTrim.rotation.z = 0.22;
 
@@ -262,7 +271,7 @@ export class ArenaScene {
     return group;
   }
 
-  public sync(state: SceneState): void {
+  public sync(state: Readonly<SceneState>): void {
     if (this.disposed) {
       return;
     }
@@ -330,6 +339,9 @@ export class ArenaScene {
 
     window.removeEventListener('resize', this.handleResize);
 
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+
     this.scene.traverse((object) => {
       const disposableObject = object as {
         geometry?: THREE.BufferGeometry;
@@ -337,19 +349,27 @@ export class ArenaScene {
       };
 
       if (disposableObject.geometry) {
-        disposableObject.geometry.dispose();
+        geometries.add(disposableObject.geometry);
       }
 
       if (Array.isArray(disposableObject.material)) {
         for (const mat of disposableObject.material) {
-          mat.dispose();
+          materials.add(mat);
         }
       } else if (disposableObject.material) {
-        disposableObject.material.dispose();
+        materials.add(disposableObject.material);
       }
     });
 
+    for (const geometry of geometries) {
+      geometry.dispose();
+    }
+    for (const material of materials) {
+      material.dispose();
+    }
+
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }

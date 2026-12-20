@@ -25,5 +25,6 @@ describe('clampDeltaTime', () => {
     expect(clampDeltaTime(0.016, 0)).toBe(0);
     expect(clampDeltaTime(0.016, -1)).toBe(0);
     expect(clampDeltaTime(0.016, Number.NaN)).toBe(0);
+    expect(clampDeltaTime(0.016, Number.POSITIVE_INFINITY)).toBe(0);
   });
 });
