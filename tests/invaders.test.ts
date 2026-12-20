@@ -15,41 +15,68 @@ describe('invaders', () => {
     expect(formation.direction).toBe(1);
     expect(formation.level).toBe(ARENA_CONFIG.initialLevel);
 
-    const frontInv = formation.invaders.find((i) => i.row === 3)!;
-    const backInv = formation.invaders.find((i) => i.row === 0)!;
+    const expectedPoints = [40, 30, 20, 10];
+    let prevRowZ = Number.NEGATIVE_INFINITY;
+    let prevRowY = Number.POSITIVE_INFINITY;
 
-    expect(frontInv.points).toBe(10);
-    expect(backInv.points).toBe(40);
-    expect(frontInv.z).toBe(ARENA_CONFIG.invaderFrontRowZ);
-    expect(backInv.z).toBeLessThan(frontInv.z);
-    expect(backInv.y).toBeGreaterThan(frontInv.y);
-    expect(formation.invaders.find((i) => i.row === 1)!.points).toBe(30);
-    expect(formation.invaders.find((i) => i.row === 2)!.points).toBe(20);
+    for (let row = 0; row < ARENA_CONFIG.invaderRows; row++) {
+      const rowInvaders = formation.invaders.filter((i) => i.row === row);
+      expect(rowInvaders).toHaveLength(ARENA_CONFIG.invaderCols);
+      for (const inv of rowInvaders) {
+        expect(inv.points).toBe(expectedPoints[row]);
+        expect(inv.z).toBe(rowInvaders[0].z);
+        expect(inv.y).toBe(rowInvaders[0].y);
+      }
+      // Terraced monotonicity from back (row 0) to front (row 3): Z increases, Y decreases.
+      expect(rowInvaders[0].z).toBeGreaterThan(prevRowZ);
+      expect(rowInvaders[0].y).toBeLessThan(prevRowY);
+      prevRowZ = rowInvaders[0].z;
+      prevRowY = rowInvaders[0].y;
+    }
+    expect(prevRowZ).toBe(ARENA_CONFIG.invaderFrontRowZ);
   });
 
-  it('moves laterally, reverses direction at walls, and advances toward player (+Z)', () => {
+  it('moves laterally, reverses at both walls, and advances every invader in +Z', () => {
     const formation = createInvaderFormation(2.0);
-    const startZ = formation.invaders[0].z;
+    const initialZById = new Map(formation.invaders.map((inv) => [inv.id, inv.z]));
     const startCenterX = formation.centerX;
 
     updateInvaderFormation(formation, 0.05);
     expect(formation.centerX).toBeGreaterThan(startCenterX);
-    expect(formation.invaders[0].z).toBe(startZ);
+    for (const inv of formation.invaders) {
+      expect(inv.z).toBe(initialZById.get(inv.id));
+    }
 
-    let bounced = false;
+    let bouncedRight = false;
     for (let i = 0; i < 80; i++) {
       updateInvaderFormation(formation, 0.05);
       if (formation.direction === -1) {
-        bounced = true;
+        bouncedRight = true;
         break;
       }
     }
 
-    expect(bounced).toBe(true);
+    expect(bouncedRight).toBe(true);
     for (const inv of formation.invaders) {
-      expect(inv.z).toBeGreaterThan(startZ);
+      expect(inv.z).toBeCloseTo(initialZById.get(inv.id)! + ARENA_CONFIG.invaderAdvanceStepZ);
       expect(inv.x + inv.radius).toBeLessThanOrEqual(
         ARENA_CONFIG.maxX - ARENA_CONFIG.invaderWallMargin + 1e-6,
+      );
+    }
+
+    let bouncedLeft = false;
+    for (let i = 0; i < 160; i++) {
+      updateInvaderFormation(formation, 0.05);
+      if (formation.direction === 1) {
+        bouncedLeft = true;
+        break;
+      }
+    }
+    expect(bouncedLeft).toBe(true);
+    for (const inv of formation.invaders) {
+      expect(inv.z).toBeCloseTo(initialZById.get(inv.id)! + ARENA_CONFIG.invaderAdvanceStepZ * 2);
+      expect(inv.x - inv.radius).toBeGreaterThanOrEqual(
+        ARENA_CONFIG.minX + ARENA_CONFIG.invaderWallMargin - 1e-6,
       );
     }
   });
@@ -85,7 +112,7 @@ describe('invaders', () => {
     expect(rightNeighbor.currentOffsetX).toBeCloseTo(rightNeighbor.targetOffsetX);
   });
 
-  it('fires enemy projectiles respecting cooldown, cap, and moving toward +Z', () => {
+  it('enforces enemy fire cap and individual invader cooldown independently', () => {
     const formation = createInvaderFormation(2.0);
     const projectiles: Projectile[] = [];
 
@@ -109,8 +136,8 @@ describe('invaders', () => {
       expect(p.vz).toBeGreaterThan(0);
     }
 
-    // Immediate second call respects maxEnemyProjectiles cap.
-    const unchangedId = updateInvaderFiring(
+    // Immediate call with full projectiles hits the cap.
+    const cappedId = updateInvaderFiring(
       formation,
       projectiles,
       nextId,
@@ -118,6 +145,42 @@ describe('invaders', () => {
       ARENA_CONFIG.cameraEyeHeight,
       () => 0.0,
     );
-    expect(unchangedId).toBe(nextId);
+    expect(cappedId).toBe(nextId);
+
+    // Test cooldown directly on a single ready invader with an empty projectile array.
+    const singleFormation = createInvaderFormation(2.0);
+    for (const inv of singleFormation.invaders) {
+      inv.fireCooldown = ARENA_CONFIG.invaderFireCooldownSeconds;
+    }
+    const shooter = singleFormation.invaders[0];
+    shooter.fireCooldown = 0;
+
+    const emptyShots: Projectile[] = [];
+    const afterFirstShot = updateInvaderFiring(
+      singleFormation,
+      emptyShots,
+      1,
+      0.05,
+      Number.NaN, // verifies non-finite targetY sanitization produces finite velocities
+      () => 0.0,
+    );
+    expect(afterFirstShot).toBe(2);
+    expect(emptyShots).toHaveLength(1);
+    expect(Number.isFinite(emptyShots[0].vy)).toBe(true);
+    expect(Number.isFinite(emptyShots[0].vz)).toBe(true);
+    expect(shooter.fireCooldown).toBe(ARENA_CONFIG.invaderFireCooldownSeconds);
+
+    // Clearing active projectiles must NOT bypass the shooter's cooldown.
+    emptyShots.length = 0;
+    const duringCooldown = updateInvaderFiring(
+      singleFormation,
+      emptyShots,
+      afterFirstShot,
+      0.05,
+      ARENA_CONFIG.cameraEyeHeight,
+      () => 0.0,
+    );
+    expect(duringCooldown).toBe(afterFirstShot);
+    expect(emptyShots).toHaveLength(0);
   });
 });

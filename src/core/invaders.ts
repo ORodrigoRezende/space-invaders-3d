@@ -194,6 +194,7 @@ export function updateInvaderFiring(
   }
 
   const fireChance = Math.min(0.85, ARENA_CONFIG.invaderFireRateBase * formation.level * dt);
+  const safeTargetY = Number.isFinite(targetY) ? targetY : ARENA_CONFIG.cameraEyeHeight;
   let currentNextId = nextId;
 
   for (let i = 0; i < formation.invaders.length; i++) {
@@ -208,7 +209,7 @@ export function updateInvaderFiring(
 
     if (rng() < fireChance) {
       const dz = Math.max(1, ARENA_CONFIG.playerZ - inv.z);
-      const dy = targetY - inv.y;
+      const dy = safeTargetY - inv.y;
       const length = Math.hypot(dy, dz);
       const safeLength = length > 0 ? length : 1;
       const speed = ARENA_CONFIG.enemyProjectileSpeed;
