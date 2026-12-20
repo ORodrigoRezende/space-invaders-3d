@@ -119,6 +119,7 @@ export class ArenaScene {
     this.renderer.toneMappingExposure = LIGHTING_CONFIG.toneMappingExposure;
     this.renderer.shadowMap.enabled = this.currentQualityProfile.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.info.autoReset = false;
     this.container.appendChild(this.renderer.domElement);
 
     this.orbitalEnvironment = new OrbitalEnvironment(this.scene, this.renderer);
@@ -778,6 +779,7 @@ export class ArenaScene {
     if (this.disposed) {
       return;
     }
+    this.renderer.info.reset();
     if (this.postProcessing.isEnabled()) {
       this.postProcessing.render();
     } else {
