@@ -1,4 +1,5 @@
 import './style.css';
+import { DEFAULT_POST_PROCESS_SETTINGS } from './core/postProcessConfig';
 import { type GamePhase, createSceneState, resetMatch, stepSceneState } from './core/sceneState';
 import { ArenaScene } from './render/ArenaScene';
 import { AudioManager } from './render/AudioManager';
@@ -23,6 +24,7 @@ export interface SceneTelemetrySnapshot {
   readonly wave: number;
   readonly phase: string;
   readonly muted: boolean;
+  readonly postProcessEnabled: boolean;
   readonly cameraPosition: {
     readonly x: number;
     readonly y: number;
@@ -137,8 +139,16 @@ const hudOverlay = new HudOverlay(
       audioManager.unlock();
       return audioManager.toggleMute();
     },
+    onTogglePostProcess() {
+      if (!arenaScene) {
+        return DEFAULT_POST_PROCESS_SETTINGS.enabled;
+      }
+      const nextEnabled = !arenaScene.getPostProcessSettings().enabled;
+      return arenaScene.setPostProcessSettings({ enabled: nextEnabled }).enabled;
+    },
   },
   audioManager.isMuted(),
+  DEFAULT_POST_PROCESS_SETTINGS.enabled,
 );
 
 hudOverlay.renderScores(scoreStorage.loadScores());
@@ -170,6 +180,8 @@ const telemetryDescriptor: PropertyDescriptor = {
       wave: state.wave,
       phase: state.phase,
       muted: audioManager.isMuted(),
+      postProcessEnabled:
+        arenaScene?.getPostProcessSettings().enabled ?? DEFAULT_POST_PROCESS_SETTINGS.enabled,
       cameraPosition: {
         x: state.camera.position.x,
         y: state.camera.position.y,
@@ -208,6 +220,7 @@ async function startAssetLoading(): Promise<void> {
     loadedModels = models;
     proceduralTextures = new ProceduralTextures();
     arenaScene = new ArenaScene(container, state, loadedModels, proceduralTextures);
+    hudOverlay.setPostProcessEnabled(arenaScene.getPostProcessSettings().enabled);
     inputController = new InputController(arenaScene.getDomElement());
     inputController.setEnabled(false);
 

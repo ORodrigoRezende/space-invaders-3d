@@ -234,10 +234,18 @@ canvas {
   z-index: 5;
 }
 
-.mute-btn {
+.quick-controls {
   position: fixed;
   bottom: 16px;
   right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.control-pill {
   padding: 7px 14px;
   border-radius: 999px;
   border: 1px solid rgba(56, 189, 248, 0.5);
@@ -248,12 +256,16 @@ canvas {
   letter-spacing: 0.04em;
   cursor: pointer;
   pointer-events: auto;
-  z-index: 20;
 }
 
-.mute-btn:hover {
+.control-pill:hover {
   border-color: #38f8ff;
   color: #38f8ff;
+}
+
+.postfx-btn.is-off {
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #94a3b8;
 }
 
 .loading-screen {

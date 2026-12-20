@@ -11,6 +11,7 @@ export interface HudCallbacks {
   onRestartMatch: () => void;
   onReturnHome: () => void;
   onToggleMute: () => boolean;
+  onTogglePostProcess: () => boolean;
 }
 
 export class HudOverlay {
@@ -28,6 +29,8 @@ export class HudOverlay {
   private pendingRetryHandler: (() => void) | null = null;
 
   private readonly damageFlashEl: HTMLDivElement;
+  private readonly quickControlsEl: HTMLDivElement;
+  private readonly postFxButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly gameplayHud: HTMLDivElement;
   private readonly livesEl: HTMLSpanElement;
@@ -56,7 +59,12 @@ export class HudOverlay {
   private lastFlashOpacity = -1;
   private disposed = false;
 
-  constructor(parent: HTMLElement, callbacks: HudCallbacks, initialMuted = false) {
+  constructor(
+    parent: HTMLElement,
+    callbacks: HudCallbacks,
+    initialMuted = false,
+    initialPostProcessEnabled = true,
+  ) {
     this.parent = parent;
     this.callbacks = callbacks;
 
@@ -115,10 +123,22 @@ export class HudOverlay {
     this.damageFlashEl = document.createElement('div');
     this.damageFlashEl.className = 'damage-flash';
 
+    this.quickControlsEl = document.createElement('div');
+    this.quickControlsEl.className = 'quick-controls';
+
+    this.postFxButton = document.createElement('button');
+    this.postFxButton.type = 'button';
+    this.postFxButton.className = 'control-pill postfx-btn';
+    this.postFxButton.title = 'Alternar pós-processamento (P)';
+    this.updatePostFxLabel(initialPostProcessEnabled);
+
     this.muteButton = document.createElement('button');
     this.muteButton.type = 'button';
-    this.muteButton.className = 'mute-btn';
+    this.muteButton.className = 'control-pill mute-btn';
+    this.muteButton.title = 'Alternar som (M)';
     this.updateMuteLabel(initialMuted);
+
+    this.quickControlsEl.append(this.postFxButton, this.muteButton);
 
     // Gameplay HUD
     this.gameplayHud = document.createElement('div');
@@ -239,7 +259,7 @@ export class HudOverlay {
       this.homeScreen,
       this.gameOverScreen,
       this.loadingScreen,
-      this.muteButton,
+      this.quickControlsEl,
     );
     this.parent.append(this.root);
 
@@ -247,6 +267,7 @@ export class HudOverlay {
     this.nameInput.addEventListener('keydown', this.handleInputKeyDown);
     this.restartButton.addEventListener('click', this.handleRestartClick);
     this.homeButton.addEventListener('click', this.handleHomeClick);
+    this.postFxButton.addEventListener('click', this.handlePostFxClick);
     this.muteButton.addEventListener('click', this.handleMuteClick);
     this.loadingRetryBtn.addEventListener('click', this.handleRetryClick);
     window.addEventListener('keydown', this.handleGlobalKeyDown);
@@ -257,18 +278,37 @@ export class HudOverlay {
     this.muteButton.setAttribute('aria-pressed', muted ? 'true' : 'false');
   }
 
+  private updatePostFxLabel(enabled: boolean): void {
+    this.postFxButton.textContent = enabled ? '✨ Pós-FX: ON' : '✨ Pós-FX: OFF';
+    this.postFxButton.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    this.postFxButton.classList.toggle('is-off', !enabled);
+  }
+
+  public setPostProcessEnabled(enabled: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    this.updatePostFxLabel(enabled);
+  }
+
   private readonly handleMuteClick = (): void => {
     this.updateMuteLabel(this.callbacks.onToggleMute());
   };
 
+  private readonly handlePostFxClick = (): void => {
+    this.updatePostFxLabel(this.callbacks.onTogglePostProcess());
+  };
+
   private readonly handleGlobalKeyDown = (event: KeyboardEvent): void => {
-    if (this.disposed || event.repeat || event.key.toLowerCase() !== 'm') {
+    if (this.disposed || event.repeat || document.activeElement === this.nameInput) {
       return;
     }
-    if (document.activeElement === this.nameInput) {
-      return;
+    const key = event.key.toLowerCase();
+    if (key === 'm') {
+      this.updateMuteLabel(this.callbacks.onToggleMute());
+    } else if (key === 'p') {
+      this.updatePostFxLabel(this.callbacks.onTogglePostProcess());
     }
-    this.updateMuteLabel(this.callbacks.onToggleMute());
   };
 
   private readonly handleStartClick = (): void => {
@@ -432,6 +472,7 @@ export class HudOverlay {
     this.nameInput.removeEventListener('keydown', this.handleInputKeyDown);
     this.restartButton.removeEventListener('click', this.handleRestartClick);
     this.homeButton.removeEventListener('click', this.handleHomeClick);
+    this.postFxButton.removeEventListener('click', this.handlePostFxClick);
     this.muteButton.removeEventListener('click', this.handleMuteClick);
     this.loadingRetryBtn.removeEventListener('click', this.handleRetryClick);
     this.pendingRetryHandler = null;

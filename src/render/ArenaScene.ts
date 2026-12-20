@@ -6,9 +6,11 @@ import {
 } from '../core/assetCatalog';
 import { ARENA_CONFIG } from '../core/config';
 import { LIGHTING_CONFIG } from '../core/lightingConfig';
+import type { PostProcessSettings } from '../core/postProcessConfig';
 import type { SceneState } from '../core/sceneState';
 import type { LoadedModels } from './ModelLoader';
 import { OrbitalEnvironment } from './OrbitalEnvironment';
+import { PostProcessingPipeline } from './PostProcessingPipeline';
 import type { ProceduralTextures } from './ProceduralTextures';
 
 const PLAYER_PROJECTILE_POOL_SIZE = 8;
@@ -29,6 +31,7 @@ export class ArenaScene {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly postProcessing: PostProcessingPipeline;
   private readonly orbitalEnvironment: OrbitalEnvironment;
   private readonly proceduralTextures: ProceduralTextures;
   private readonly sharedPrototypeGeometries: ReadonlySet<THREE.BufferGeometry>;
@@ -82,7 +85,8 @@ export class ArenaScene {
       antialias: true,
       powerPreference: 'default',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -92,6 +96,14 @@ export class ArenaScene {
     this.container.appendChild(this.renderer.domElement);
 
     this.orbitalEnvironment = new OrbitalEnvironment(this.scene, this.renderer);
+    this.postProcessing = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      pixelRatio,
+    );
 
     const starResources = this.createStarfieldPoints(initialState);
     this.starPositions = starResources.positions;
@@ -317,7 +329,7 @@ export class ArenaScene {
     const trimMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.95,
+      emissiveIntensity: 0.78,
       roughness: 0.25,
       metalness: 0.35,
       transparent: true,
@@ -436,14 +448,14 @@ export class ArenaScene {
       visor: new THREE.MeshStandardMaterial({
         color: palette.visorHex,
         emissive: palette.visorHex,
-        emissiveIntensity: 1.25,
+        emissiveIntensity: 2.0,
         roughness: 0.18,
         metalness: 0.25,
       }),
       thruster: new THREE.MeshStandardMaterial({
         color: palette.thrusterHex,
         emissive: palette.thrusterHex,
-        emissiveIntensity: 1.35,
+        emissiveIntensity: 3.0,
         roughness: 0.2,
         metalness: 0.25,
       }),
@@ -508,6 +520,7 @@ export class ArenaScene {
     for (let i = 0; i < initialState.barriers.length; i++) {
       const b = initialState.barriers[i];
       const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
+      const fissureHdrBoost = b.hp < b.maxHp ? 4.2 : 1.0;
       const mat = new THREE.MeshStandardMaterial({
         color: appearance.albedoHex,
         map: this.proceduralTextures.rockAlbedo,
@@ -519,7 +532,7 @@ export class ArenaScene {
         envMapIntensity: 0.85,
         emissiveMap: this.proceduralTextures.fissureEmissive,
         emissive: appearance.fissureHex,
-        emissiveIntensity: appearance.emissiveIntensity,
+        emissiveIntensity: appearance.emissiveIntensity * fissureHdrBoost,
       });
 
       const asteroid = barrierPrototype.clone(true);
@@ -555,7 +568,9 @@ export class ArenaScene {
 
     const playerGeo = new THREE.CapsuleGeometry(0.11, 0.9, 6, 8);
     playerGeo.rotateX(Math.PI / 2);
-    const playerMat = new THREE.MeshBasicMaterial({ color: 0x38f8ff });
+    const playerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x38f8ff).multiplyScalar(2.6),
+    });
 
     const playerMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < PLAYER_PROJECTILE_POOL_SIZE; i++) {
@@ -568,7 +583,9 @@ export class ArenaScene {
 
     const enemyGeo = new THREE.CapsuleGeometry(0.14, 0.72, 6, 8);
     enemyGeo.rotateX(Math.PI / 2);
-    const enemyMat = new THREE.MeshBasicMaterial({ color: 0xa3e635 });
+    const enemyMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xa3e635).multiplyScalar(2.6),
+    });
 
     const enemyMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < ENEMY_PROJECTILE_POOL_SIZE; i++) {
@@ -610,7 +627,7 @@ export class ArenaScene {
     if (this.disposed) {
       return;
     }
-    this.tempColor.setHex(colorHex);
+    this.tempColor.setHex(colorHex).multiplyScalar(2.4);
     const safeCount = Math.min(count, EXPLOSION_PARTICLE_COUNT);
     for (let i = 0; i < safeCount; i++) {
       const idx = this.particleCursor;
@@ -752,20 +769,21 @@ export class ArenaScene {
         const shrink = 0.62 + 0.38 * ratio;
         mesh.scale.set(b.halfWidth * shrink, b.halfHeight * shrink, b.halfDepth * shrink);
         const appearance = computeBarrierFissureIntensity(b.hp, b.maxHp);
+        const fissureHdrBoost = b.hp < b.maxHp ? 4.2 : 1.0;
         mat.color.setHex(appearance.albedoHex);
         mat.emissive.setHex(appearance.fissureHex);
-        mat.emissiveIntensity = appearance.emissiveIntensity;
+        mat.emissiveIntensity = appearance.emissiveIntensity * fissureHdrBoost;
       }
     }
 
     if (state.damageFlashTimer > 0) {
       this.cockpitTrimMaterial.color.setHex(0xff3b5c);
       this.cockpitTrimMaterial.emissive.setHex(0xf43f5e);
-      this.cockpitTrimMaterial.emissiveIntensity = 1.4;
+      this.cockpitTrimMaterial.emissiveIntensity = 1.8;
     } else {
       this.cockpitTrimMaterial.color.setHex(0x38bdf8);
       this.cockpitTrimMaterial.emissive.setHex(0x0ea5e9);
-      this.cockpitTrimMaterial.emissiveIntensity = 0.95;
+      this.cockpitTrimMaterial.emissiveIntensity = 0.78;
     }
 
     const projectiles = state.projectiles;
@@ -812,11 +830,23 @@ export class ArenaScene {
     this.updateParticles(dt);
   }
 
+  public setPostProcessSettings(partial: Partial<PostProcessSettings>): PostProcessSettings {
+    return this.postProcessing.applySettings(partial);
+  }
+
+  public getPostProcessSettings(): PostProcessSettings {
+    return this.postProcessing.getSettings();
+  }
+
   public render(): void {
     if (this.disposed) {
       return;
     }
-    this.renderer.render(this.scene, this.camera);
+    if (this.postProcessing.getSettings().enabled) {
+      this.postProcessing.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public getDomElement(): HTMLCanvasElement {
@@ -828,9 +858,12 @@ export class ArenaScene {
       return;
     }
     const { width, height } = this.getViewportSize();
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
+    this.postProcessing.setSize(width, height, pixelRatio);
   };
 
   public dispose(): void {
@@ -840,6 +873,9 @@ export class ArenaScene {
     this.disposed = true;
 
     window.removeEventListener('resize', this.handleResize);
+
+    // Dispose post-processing targets/passes before destroying renderer/context.
+    this.postProcessing.dispose();
 
     // Dispose orbital environment first so its group is detached before the scene traverse.
     this.orbitalEnvironment.dispose();

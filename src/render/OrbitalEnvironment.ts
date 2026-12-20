@@ -221,7 +221,9 @@ const CORONA_FRAGMENT_SHADER = /* glsl */ `
     float halo = exp(-dist * 3.1) * 0.55;
     vec3 color = mix(vec3(1.0, 0.68, 0.34), vec3(1.0, 0.96, 0.88), clamp(core, 0.0, 1.0));
     float alpha = clamp((core + halo) * (1.0 - smoothstep(0.72, 1.0, dist)), 0.0, 1.0);
-    gl_FragColor = vec4(color * alpha, alpha);
+    // HDR boost concentrated in the inner corona so only the solar core blooms.
+    float hdrBoost = 1.0 + exp(-dist * 8.0) * 1.5;
+    gl_FragColor = vec4(color * alpha * hdrBoost, alpha);
   }
 `;
 
@@ -419,7 +421,7 @@ export class OrbitalEnvironment {
 
     const coreGeo = new THREE.SphereGeometry(4.2, 20, 16);
     const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xfff5e0,
+      color: new THREE.Color(0xfff5e0).multiplyScalar(2.2),
       fog: false,
     });
     group.add(new THREE.Mesh(coreGeo, coreMat));
