@@ -618,21 +618,27 @@ export class AudioManager {
       }
     }
 
+    let source: AudioBufferSourceNode | null = null;
+    let gain: GainNode | null = null;
+
     try {
-      const source = this.ctx.createBufferSource();
+      source = this.ctx.createBufferSource();
       source.buffer = this.threatPingBuffer;
-      const gain = this.ctx.createGain();
+      gain = this.ctx.createGain();
       gain.gain.value = 0.24;
       source.connect(gain);
       gain.connect(this.sfxGain);
-      source.onended = () => {
-        source.disconnect();
-        gain.disconnect();
+      const activeSource = source;
+      const activeGain = gain;
+      activeSource.onended = () => {
+        activeSource.disconnect();
+        activeGain.disconnect();
       };
-      source.start(0);
+      activeSource.start(0);
       this.lastThreatPingTime = now;
     } catch {
-      // Ignore transient playback failure.
+      source?.disconnect();
+      gain?.disconnect();
     }
   }
 

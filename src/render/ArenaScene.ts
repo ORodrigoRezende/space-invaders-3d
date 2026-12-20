@@ -559,8 +559,8 @@ export class ArenaScene {
     const group = new THREE.Group();
     group.name = 'threat-indicator-pools';
 
+    // RingGeometry(..., 4) places vertices at 0/90/180/270 deg -> crisp tactical diamond (◇).
     const ringGeo = new THREE.RingGeometry(0.42, 0.56, 4);
-    ringGeo.rotateZ(Math.PI / 4);
     const ringMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xff3344).multiplyScalar(3.1),
       side: THREE.DoubleSide,
@@ -894,19 +894,21 @@ export class ArenaScene {
 
     let beamIdx = 0;
     if (state.phase === 'playing' && threat) {
+      const targetZ = state.player.z - 1.2;
       for (let i = 0; i < threat.threatCount && beamIdx < this.threatBeamLines.length; i++) {
         const bolt = threat.bolts[i];
-        if (bolt.urgency <= 0.12) {
+        if (bolt.urgency <= 0.12 || bolt.z >= targetZ || bolt.vz <= 0.01) {
           continue;
         }
+        const tToTarget = (targetZ - bolt.z) / bolt.vz;
         const attr = this.threatBeamAttrs[beamIdx];
         const arr = attr.array as Float32Array;
         arr[0] = bolt.x;
         arr[1] = bolt.y;
         arr[2] = bolt.z;
-        arr[3] = bolt.predictedX;
-        arr[4] = bolt.predictedY;
-        arr[5] = state.player.z - 1.2;
+        arr[3] = bolt.x + bolt.vx * tToTarget;
+        arr[4] = bolt.y + bolt.vy * tToTarget;
+        arr[5] = targetZ;
         attr.needsUpdate = true;
         this.threatBeamLines[beamIdx].visible = true;
         beamIdx += 1;

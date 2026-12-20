@@ -321,7 +321,7 @@ export class CockpitRig {
       map: this.mfdTexture,
       emissive: 0x38bdf8,
       emissiveMap: this.mfdTexture,
-      emissiveIntensity: 0.72,
+      emissiveIntensity: 0.95,
       roughness: 0.18,
       metalness: 0.15,
       envMapIntensity: 0.8,

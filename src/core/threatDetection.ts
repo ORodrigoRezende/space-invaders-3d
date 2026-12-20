@@ -95,10 +95,12 @@ export function isProjectileBlockedByBarrier(
       continue;
     }
 
-    const t = (b.z - p.z) / p.vz;
-    if (!Number.isFinite(t) || t < 0) {
+    const tRaw = (b.z - p.z) / p.vz;
+    if (!Number.isFinite(tRaw)) {
       continue;
     }
+    // Clamp negative t to 0 so bolts inside the front half of a living barrier stay occluded.
+    const t = Math.max(0, tRaw);
 
     const bx = p.x + p.vx * t;
     const by = p.y + p.vy * t;
@@ -232,11 +234,11 @@ export function evaluateIncomingThreatsInto(
 
     if (tti < out.nearestTti) {
       out.nearestTti = tti;
-      out.maxUrgency = urgency;
       out.primarySide = side;
       out.hasDirectThreat = true;
       primaryIdx = writeIdx;
-    } else if (urgency > out.maxUrgency) {
+    }
+    if (urgency > out.maxUrgency) {
       out.maxUrgency = urgency;
     }
   }

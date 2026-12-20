@@ -768,16 +768,16 @@ function buildCockpitFrame() {
   innerTrim.name = 'cockpit_trim';
   group.add(innerTrim);
 
-  // 4. Sculpted horseshoe glare-shield coaming (sweeping wrap-around profile)
+  // 4. Sculpted horseshoe glare-shield coaming (sweeping wrap-around profile cradling wing MFDs)
   const glareTopGeo = buildEllipticalTubeGeometry(
     [
-      [-1.14, -0.47, -0.60],
-      [-0.86, -0.44, -0.79],
-      [-0.50, -0.45, -0.88],
-      [0.0, -0.46, -0.90],
-      [0.50, -0.45, -0.88],
-      [0.86, -0.44, -0.79],
-      [1.14, -0.47, -0.60],
+      [-1.14, -0.40, -0.66],
+      [-0.86, -0.405, -0.84],
+      [-0.50, -0.435, -0.90],
+      [0.0, -0.458, -0.91],
+      [0.50, -0.435, -0.90],
+      [0.86, -0.405, -0.84],
+      [1.14, -0.40, -0.66],
     ],
     48,
     14,
@@ -791,13 +791,13 @@ function buildCockpitFrame() {
   // 5. Continuous lower console apron sealing smoothly below viewport
   const dashApronGeo = buildEllipticalTubeGeometry(
     [
-      [-1.18, -0.59, -0.56],
-      [-0.88, -0.565, -0.75],
-      [-0.48, -0.575, -0.84],
+      [-1.18, -0.54, -0.60],
+      [-0.88, -0.53, -0.78],
+      [-0.48, -0.56, -0.85],
       [0.0, -0.585, -0.86],
-      [0.48, -0.575, -0.84],
-      [0.88, -0.565, -0.75],
-      [1.18, -0.59, -0.56],
+      [0.48, -0.56, -0.85],
+      [0.88, -0.53, -0.78],
+      [1.18, -0.54, -0.60],
     ],
     40,
     12,
@@ -811,13 +811,13 @@ function buildCockpitFrame() {
   // 6. Horseshoe glare-shield cyan trim lip facing pilot
   const dashLipTrimCurve = new THREE.CatmullRomCurve3(
     [
-      new THREE.Vector3(-1.02, -0.435, -0.67),
-      new THREE.Vector3(-0.78, -0.415, -0.795),
-      new THREE.Vector3(-0.46, -0.425, -0.84),
-      new THREE.Vector3(0.0, -0.432, -0.855),
-      new THREE.Vector3(0.46, -0.425, -0.84),
-      new THREE.Vector3(0.78, -0.415, -0.795),
-      new THREE.Vector3(1.02, -0.435, -0.67),
+      new THREE.Vector3(-1.02, -0.37, -0.73),
+      new THREE.Vector3(-0.78, -0.378, -0.84),
+      new THREE.Vector3(-0.46, -0.412, -0.855),
+      new THREE.Vector3(0.0, -0.432, -0.865),
+      new THREE.Vector3(0.46, -0.412, -0.855),
+      new THREE.Vector3(0.78, -0.378, -0.84),
+      new THREE.Vector3(1.02, -0.37, -0.73),
     ],
     false,
     'catmullrom',
@@ -846,34 +846,36 @@ function buildCockpitFrame() {
   group.add(combiner);
 
   // 8. Angled sculpted side consoles with beveled MFD bezels & holographic screens
-  const consolePlateShape = makeRoundedRectShape(0.32, 0.175, 0.028);
+  // Positioned above the bottom edge & quick-controls bar in both 1280x720 and 960x540
+  // while remaining safely outside the central sightline (|x| >= 0.49 > 0.40).
+  const consolePlateShape = makeRoundedRectShape(0.265, 0.132, 0.022);
   const consolePlateGeo = new THREE.ExtrudeGeometry(consolePlateShape, {
-    depth: 0.04,
+    depth: 0.036,
     bevelEnabled: true,
-    bevelThickness: 0.016,
-    bevelSize: 0.014,
+    bevelThickness: 0.014,
+    bevelSize: 0.012,
     bevelSegments: 3,
   });
   consolePlateGeo.center();
   makeNormalizedUv(consolePlateGeo, 1.2);
 
-  const mfdBezelShape = makeRoundedRectShape(0.285, 0.145, 0.018);
+  const mfdBezelShape = makeRoundedRectShape(0.236, 0.108, 0.014);
   const mfdBezelGeo = new THREE.ExtrudeGeometry(mfdBezelShape, {
-    depth: 0.018,
+    depth: 0.016,
     bevelEnabled: true,
-    bevelThickness: 0.006,
-    bevelSize: 0.006,
+    bevelThickness: 0.005,
+    bevelSize: 0.005,
     bevelSegments: 2,
   });
   mfdBezelGeo.center();
   makeNormalizedUv(mfdBezelGeo, 1.5);
 
-  const mfdScreenGeo = new THREE.PlaneGeometry(0.258, 0.122);
+  const mfdScreenGeo = new THREE.PlaneGeometry(0.218, 0.092);
 
   for (const side of [-1, 1]) {
     const consolePivot = new THREE.Group();
-    consolePivot.position.set(side * 0.72, -0.485, -0.77);
-    consolePivot.lookAt(0, -0.1, 0);
+    consolePivot.position.set(side * 0.66, -0.368, -0.96);
+    consolePivot.lookAt(0, -0.14, 0);
 
     const plate = new THREE.Mesh(consolePlateGeo, dashMat);
     plate.name = 'cockpit_dash';
@@ -881,12 +883,12 @@ function buildCockpitFrame() {
 
     const bezel = new THREE.Mesh(mfdBezelGeo, strutMat);
     bezel.name = 'cockpit_strut';
-    bezel.position.set(0, 0, 0.022);
+    bezel.position.set(0, 0, 0.02);
     consolePivot.add(bezel);
 
     const screen = new THREE.Mesh(mfdScreenGeo, screenMat);
     screen.name = 'cockpit_screen';
-    screen.position.set(0, 0, 0.039);
+    screen.position.set(0, 0, 0.034);
     consolePivot.add(screen);
 
     group.add(consolePivot);

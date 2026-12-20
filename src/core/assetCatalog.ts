@@ -48,7 +48,7 @@ export const ASSET_MANIFEST: readonly AssetManifestEntry[] = [
     key: 'cockpit_frame',
     url: '/assets/models/cockpit_frame.glb',
     label: 'Cabine Tática',
-    byteWeight: 385340,
+    byteWeight: 385336,
   },
 ] as const;
 

@@ -172,4 +172,34 @@ describe('threatDetection', () => {
     updateInvaderFiring(formationB, projectilesB, 1, 0.5, ARENA_CONFIG.cameraEyeHeight, () => 0);
     expect(projectilesB.length).toBe(projectiles.length);
   });
+
+  it('keeps maxUrgency invariant to input order and occludes bolts inside front half of barrier', () => {
+    const player = createInitialPlayerState();
+    const outA = createThreatAssessment();
+    const outB = createThreatAssessment();
+
+    // Dead-center bolt slightly further away vs off-center bolt slightly closer
+    const centerFar = makeEnemyBolt({ id: 201, x: 0, z: -2.0, vz: 20 });
+    const edgeClose = makeEnemyBolt({ id: 202, x: 1.8, z: -1.6, vz: 20 });
+
+    evaluateIncomingThreatsInto([centerFar, edgeClose], [], player, outA);
+    evaluateIncomingThreatsInto([edgeClose, centerFar], [], player, outB);
+
+    expect(outA.maxUrgency).toBeCloseTo(outB.maxUrgency, 6);
+    expect(outA.nearestTti).toBeCloseTo(outB.nearestTti, 6);
+
+    // Bolt already inside the front half of a living barrier (z between b.z and b.z + halfDepth)
+    const barrier = makeBarrier({ x: 0, y: player.y, z: 2.5, hp: 3, halfDepth: 0.65 });
+    const insideFrontHalf = makeEnemyBolt({ id: 300, x: 0, z: 2.9, vz: 20 });
+    expect(isProjectileBlockedByBarrier(insideFrontHalf, [barrier], player.z)).toBe(true);
+
+    // Non-positive velocity guard & non-finite player guard
+    const stalled = makeEnemyBolt({ id: 301, x: 0, z: 0, vz: 0 });
+    expect(isProjectileBlockedByBarrier(stalled, [barrier], player.z)).toBe(false);
+
+    const nanPlayer = { ...player, x: Number.NaN };
+    evaluateIncomingThreatsInto([centerFar], [], nanPlayer, outA);
+    expect(outA.hasDirectThreat).toBe(false);
+    expect(outA.threatCount).toBe(0);
+  });
 });
