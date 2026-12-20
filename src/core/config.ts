@@ -6,7 +6,7 @@ export const ARENA_CONFIG = {
   minY: 0,
   maxY: 12,
   playerZ: 12,
-  defenseLineZ: 4,
+  defenseLineZ: -2,
   spawnZ: -48,
   cameraEyeHeight: 2.2,
   cameraFov: 65,

@@ -31,7 +31,7 @@ export default tseslint.config(
               message: 'src/core/ must remain pure game logic without Three.js dependencies.',
             },
             {
-              group: ['../render', '../render/*', '../main', '../main.ts', '**/render/**', '**/main'],
+              group: ['../render', '../render/*', '../main', '../main.ts', '**/render/**', '**/main', '**/main.*'],
               message: 'src/core/ must not import from rendering or entrypoint modules.',
             },
           ],
