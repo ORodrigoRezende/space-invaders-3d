@@ -1,4 +1,5 @@
 import './style.css';
+import { CAMERA_FEEL_CONFIG } from './core/cameraFeel';
 import { DEFAULT_POST_PROCESS_SETTINGS } from './core/postProcessConfig';
 import { type GamePhase, createSceneState, resetMatch, stepSceneState } from './core/sceneState';
 import { ArenaScene } from './render/ArenaScene';
@@ -25,6 +26,8 @@ export interface SceneTelemetrySnapshot {
   readonly phase: string;
   readonly muted: boolean;
   readonly postProcessEnabled: boolean;
+  readonly cameraTrauma: number;
+  readonly cameraBankRoll: number;
   readonly cameraPosition: {
     readonly x: number;
     readonly y: number;
@@ -72,9 +75,11 @@ function dispatchEvents(): void {
     switch (ev.type) {
       case 'player_shot':
         audioManager.play('shoot');
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.playerShot);
         break;
       case 'invader_destroyed':
         audioManager.play('explosion');
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.invaderDestroyed);
         arenaScene.spawnExplosion(
           ev.x,
           ev.y,
@@ -84,16 +89,22 @@ function dispatchEvents(): void {
         break;
       case 'barrier_hit':
         audioManager.play('barrier_hit');
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.barrierHit);
         arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 10);
         break;
       case 'projectile_clash':
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.projectileClash);
         arenaScene.spawnBurst(ev.x, ev.y, ev.z, 0x38f8ff, 10);
         break;
       case 'player_hit':
         audioManager.play('damage');
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.playerHit);
         arenaScene.spawnBurst(ev.x, ev.y, ev.z - 0.85, 0xff3b5c, 14);
         break;
       case 'ship_devoured':
+        arenaScene.triggerTrauma(CAMERA_FEEL_CONFIG.trauma.shipDevoured);
+        audioManager.play('game_over');
+        break;
       case 'game_over':
         audioManager.play('game_over');
         break;
@@ -191,6 +202,8 @@ const telemetryDescriptor: PropertyDescriptor = {
       muted: audioManager.isMuted(),
       postProcessEnabled:
         arenaScene?.getPostProcessSettings().enabled ?? DEFAULT_POST_PROCESS_SETTINGS.enabled,
+      cameraTrauma: arenaScene?.getCameraTrauma() ?? 0,
+      cameraBankRoll: arenaScene?.getCameraBankRoll() ?? 0,
       cameraPosition: {
         x: state.camera.position.x,
         y: state.camera.position.y,
@@ -238,7 +251,8 @@ async function startAssetLoading(): Promise<void> {
 
     loop = new GameLoop({
       onUpdate(rawDeltaSeconds) {
-        const dt = stepSceneState(state, rawDeltaSeconds, activeInput.sampleInput());
+        const sampledInput = activeInput.sampleInput();
+        const dt = stepSceneState(state, rawDeltaSeconds, sampledInput);
         dispatchEvents();
 
         if (state.phase !== previousPhase) {
@@ -252,7 +266,11 @@ async function startAssetLoading(): Promise<void> {
           previousPhase = state.phase;
         }
 
-        activeScene.sync(state, dt);
+        const moveAxis =
+          state.phase === 'playing'
+            ? (sampledInput.moveRight ? 1 : 0) - (sampledInput.moveLeft ? 1 : 0)
+            : 0;
+        activeScene.sync(state, dt, moveAxis);
         hudOverlay.sync(state);
       },
       onRender() {

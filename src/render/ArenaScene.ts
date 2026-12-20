@@ -4,10 +4,21 @@ import {
   computeBarrierFissureIntensity,
   getInvaderRowPalette,
 } from '../core/assetCatalog';
+import {
+  type CameraFeelOffsets,
+  type CameraFeelState,
+  addTrauma,
+  computeCameraOffsetsInto,
+  createCameraFeelOffsets,
+  createCameraFeelState,
+  resetCameraFeelState,
+  stepCameraFeel,
+} from '../core/cameraFeel';
 import { ARENA_CONFIG } from '../core/config';
 import { LIGHTING_CONFIG } from '../core/lightingConfig';
 import type { PostProcessSettings } from '../core/postProcessConfig';
 import type { SceneState } from '../core/sceneState';
+import { CockpitRig } from './CockpitRig';
 import type { LoadedModels } from './ModelLoader';
 import { OrbitalEnvironment } from './OrbitalEnvironment';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
@@ -40,8 +51,9 @@ export class ArenaScene {
   private readonly starPositionAttr: THREE.BufferAttribute;
   private readonly starColorAttr: THREE.BufferAttribute;
   private readonly scrollingGridGroup: THREE.Group;
-  private readonly cockpitGroup: THREE.Group;
-  private readonly cockpitTrimMaterial: THREE.MeshStandardMaterial;
+  private readonly cockpitRig: CockpitRig;
+  private readonly cameraFeelState: CameraFeelState = createCameraFeelState();
+  private readonly cameraOffsets: CameraFeelOffsets = createCameraFeelOffsets();
   private readonly invaderMeshes: THREE.Group[];
   private readonly barrierMeshes: THREE.Group[];
   private readonly barrierMaterials: THREE.MeshStandardMaterial[];
@@ -125,10 +137,8 @@ export class ArenaScene {
 
     this.vfxSystem = new VfxSystem(this.scene);
 
-    const cockpitResources = this.createCockpitFrame(models.cockpitPrototype);
-    this.cockpitGroup = cockpitResources.group;
-    this.cockpitTrimMaterial = cockpitResources.trimMaterial;
-    this.camera.add(this.cockpitGroup);
+    this.cockpitRig = new CockpitRig(models.cockpitPrototype, this.proceduralTextures);
+    this.camera.add(this.cockpitRig.getGroup());
     this.scene.add(this.camera);
 
     this.sync(initialState);
@@ -286,114 +296,6 @@ export class ArenaScene {
     scrollingGroup.add(new THREE.LineSegments(barGeo, barMat));
 
     return scrollingGroup;
-  }
-
-  private createCockpitFrame(cockpitPrototype: THREE.Group): {
-    group: THREE.Group;
-    trimMaterial: THREE.MeshStandardMaterial;
-  } {
-    const group = new THREE.Group();
-    group.name = 'fps-cockpit-frame';
-
-    const dashMat = new THREE.MeshStandardMaterial({
-      color: 0x161f30,
-      emissive: 0x050a14,
-      emissiveIntensity: 0.12,
-      roughness: 0.82,
-      metalness: 0.14,
-      normalMap: this.proceduralTextures.cockpitNormal,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughnessMap: this.proceduralTextures.cockpitRoughness,
-      envMapIntensity: 0.55,
-    });
-
-    const strutMat = new THREE.MeshStandardMaterial({
-      color: 0x243146,
-      emissive: 0x070d1a,
-      emissiveIntensity: 0.12,
-      roughness: 0.64,
-      metalness: 0.45,
-      normalMap: this.proceduralTextures.cockpitNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: this.proceduralTextures.hullRoughness,
-      metalnessMap: this.proceduralTextures.hullMetalness,
-      envMapIntensity: 0.65,
-    });
-
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.55,
-      roughness: 0.55,
-      metalness: 0.25,
-      envMapIntensity: 0.55,
-      transparent: true,
-      opacity: 0.86,
-    });
-
-    const modelClone = cockpitPrototype.clone(true);
-    modelClone.name = 'cockpit-glb-model';
-    modelClone.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) {
-        return;
-      }
-      const partName = mesh.name || (mesh.material as THREE.Material)?.name || '';
-      if (partName.includes('trim')) {
-        mesh.material = trimMat;
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
-      } else if (partName.includes('strut')) {
-        mesh.material = strutMat;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-      } else {
-        mesh.material = dashMat;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-      }
-    });
-    group.add(modelClone);
-
-    // Minimalist cyan crosshair aligned with camera forward axis (-Z).
-    const crosshairGroup = new THREE.Group();
-    crosshairGroup.name = 'fps-crosshair';
-    crosshairGroup.position.set(0, 0, -1.1);
-
-    const crosshairMat = new THREE.MeshBasicMaterial({
-      color: 0x38f8ff,
-      transparent: true,
-      opacity: 0.9,
-      depthTest: false,
-      depthWrite: false,
-    });
-    const tickGeoH = new THREE.BoxGeometry(0.022, 0.0035, 0.002);
-    const tickGeoV = new THREE.BoxGeometry(0.0035, 0.022, 0.002);
-    const centerDotGeo = new THREE.BoxGeometry(0.0055, 0.0055, 0.002);
-
-    const leftTick = new THREE.Mesh(tickGeoH, crosshairMat);
-    leftTick.position.set(-0.024, 0, 0);
-    leftTick.renderOrder = 10;
-
-    const rightTick = new THREE.Mesh(tickGeoH, crosshairMat);
-    rightTick.position.set(0.024, 0, 0);
-    rightTick.renderOrder = 10;
-
-    const topTick = new THREE.Mesh(tickGeoV, crosshairMat);
-    topTick.position.set(0, 0.024, 0);
-    topTick.renderOrder = 10;
-
-    const bottomTick = new THREE.Mesh(tickGeoV, crosshairMat);
-    bottomTick.position.set(0, -0.024, 0);
-    bottomTick.renderOrder = 10;
-
-    const centerDot = new THREE.Mesh(centerDotGeo, crosshairMat);
-    centerDot.renderOrder = 10;
-
-    crosshairGroup.add(leftTick, rightTick, topTick, bottomTick, centerDot);
-    group.add(crosshairGroup);
-
-    return { group, trimMaterial: trimMat };
   }
 
   private createInvaderMeshes(
@@ -612,26 +514,47 @@ export class ArenaScene {
     this.vfxSystem.spawnExplosion(x, y, z, colorHex);
   }
 
+  public triggerTrauma(amount: number): void {
+    if (this.disposed) {
+      return;
+    }
+    addTrauma(this.cameraFeelState, amount);
+  }
+
+  public getCameraTrauma(): number {
+    return this.cameraFeelState.trauma;
+  }
+
+  public getCameraBankRoll(): number {
+    return this.cameraFeelState.bankAngleRad;
+  }
+
   public resetEffects(): void {
     if (this.disposed) {
       return;
     }
     this.vfxSystem.reset();
+    resetCameraFeelState(this.cameraFeelState);
+    computeCameraOffsetsInto(this.cameraFeelState, this.cameraOffsets);
+    this.cockpitRig.reset();
   }
 
-  public sync(state: Readonly<SceneState>, dt = 0): void {
+  public sync(state: Readonly<SceneState>, dt = 0, moveAxis = 0): void {
     if (this.disposed) {
       return;
     }
 
+    stepCameraFeel(this.cameraFeelState, dt, moveAxis);
+    computeCameraOffsetsInto(this.cameraFeelState, this.cameraOffsets);
+
     this.camera.position.set(
-      state.camera.position.x,
-      state.camera.position.y,
-      state.camera.position.z,
+      state.camera.position.x + this.cameraOffsets.shakePosX,
+      state.camera.position.y + this.cameraOffsets.shakePosY,
+      state.camera.position.z + this.cameraOffsets.shakePosZ,
     );
-    this.camera.rotation.y = state.camera.yaw;
-    this.camera.rotation.x = state.camera.pitch;
-    this.camera.rotation.z = 0;
+    this.camera.rotation.y = state.camera.yaw + this.cameraOffsets.shakeYaw;
+    this.camera.rotation.x = state.camera.pitch + this.cameraOffsets.shakePitch;
+    this.camera.rotation.z = this.cameraOffsets.totalRollRad;
 
     if (this.camera.fov !== state.camera.fov) {
       this.camera.fov = state.camera.fov;
@@ -705,15 +628,7 @@ export class ArenaScene {
       }
     }
 
-    if (state.damageFlashTimer > 0) {
-      this.cockpitTrimMaterial.color.setHex(0xff3b5c);
-      this.cockpitTrimMaterial.emissive.setHex(0xf43f5e);
-      this.cockpitTrimMaterial.emissiveIntensity = 2.4;
-    } else {
-      this.cockpitTrimMaterial.color.setHex(0x38bdf8);
-      this.cockpitTrimMaterial.emissive.setHex(0x0ea5e9);
-      this.cockpitTrimMaterial.emissiveIntensity = 0.55;
-    }
+    this.cockpitRig.sync(state, this.cameraOffsets, dt);
 
     const projectiles = state.projectiles;
     let playerPoolIdx = 0;
@@ -806,8 +721,9 @@ export class ArenaScene {
     // Dispose post-processing targets/passes before destroying renderer/context.
     this.postProcessing.dispose();
 
-    // Dispose orbital environment and VFX pools before the scene traverse.
+    // Dispose orbital environment, cockpit rig, and VFX pools before the scene traverse.
     this.orbitalEnvironment.dispose();
+    this.cockpitRig.dispose();
     this.vfxSystem.dispose();
 
     const geometries = new Set<THREE.BufferGeometry>();
